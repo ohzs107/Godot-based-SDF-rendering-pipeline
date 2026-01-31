@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://mgxapi3jnoht"
+path="res://.godot/imported/aabb.glsl-9977e4749fbda999ea29fc57ad9a1693.res"
+
+[deps]
+
+source_file="res://shaders/include/aabb.glsl"
+dest_files=["res://.godot/imported/aabb.glsl-9977e4749fbda999ea29fc57ad9a1693.res"]
+
+[params]
+

@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://dy4k8y7fwln5o"
+path="res://.godot/imported/bounding_box.glsl-51ea5ca641c7160e585eaee02be89c6f.res"
+
+[deps]
+
+source_file="res://shaders/compute_include/bounding_box.glsl"
+dest_files=["res://.godot/imported/bounding_box.glsl-51ea5ca641c7160e585eaee02be89c6f.res"]
+
+[params]
+

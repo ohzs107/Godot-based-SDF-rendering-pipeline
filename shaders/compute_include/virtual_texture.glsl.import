@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://conxidv4jchqi"
+path="res://.godot/imported/virtual_texture.glsl-2f1c9481880a2b2a0348417985d88a49.res"
+
+[deps]
+
+source_file="res://shaders/compute_include/virtual_texture.glsl"
+dest_files=["res://.godot/imported/virtual_texture.glsl-2f1c9481880a2b2a0348417985d88a49.res"]
+
+[params]
+

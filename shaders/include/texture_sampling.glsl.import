@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://dar1b17u4csf7"
+path="res://.godot/imported/texture_sampling.glsl-45d3f5d7b22bb9eb7166495370caa030.res"
+
+[deps]
+
+source_file="res://shaders/include/texture_sampling.glsl"
+dest_files=["res://.godot/imported/texture_sampling.glsl-45d3f5d7b22bb9eb7166495370caa030.res"]
+
+[params]
+

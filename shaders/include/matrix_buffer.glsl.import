@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://dbeovrpiuymm"
+path="res://.godot/imported/matrix_buffer.glsl-04b1c0fd61627e4399aac8c96065e829.res"
+
+[deps]
+
+source_file="res://shaders/include/matrix_buffer.glsl"
+dest_files=["res://.godot/imported/matrix_buffer.glsl-04b1c0fd61627e4399aac8c96065e829.res"]
+
+[params]
+

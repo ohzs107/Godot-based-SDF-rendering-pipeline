@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://brna2vqo01bej"
+path="res://.godot/imported/debug_bbox.glsl-6c4c2a85f96a9189ec93680cccfe1695.res"
+
+[deps]
+
+source_file="res://shaders/debug_bbox.glsl"
+dest_files=["res://.godot/imported/debug_bbox.glsl-6c4c2a85f96a9189ec93680cccfe1695.res"]
+
+[params]
+

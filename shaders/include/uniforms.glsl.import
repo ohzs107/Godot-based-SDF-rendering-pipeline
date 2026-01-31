@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://cmvrdwsg8gyg5"
+path="res://.godot/imported/uniforms.glsl-4f56220f9fa57d735441cf2212767bba.res"
+
+[deps]
+
+source_file="res://shaders/include/uniforms.glsl"
+dest_files=["res://.godot/imported/uniforms.glsl-4f56220f9fa57d735441cf2212767bba.res"]
+
+[params]
+

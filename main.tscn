@@ -1,0 +1,40 @@
+[gd_scene format=3 uid="uid://b3qmcb5x2xcpu"]
+
+[ext_resource type="Script" uid="uid://dknsrgisuc3fo" path="res://scripts/customized_pipeline_v2.gd" id="1_0xm2m"]
+[ext_resource type="Script" uid="uid://cn3fk85gv7dpi" path="res://scripts/scene_render_queue.gd" id="2_1bvp3"]
+[ext_resource type="Script" uid="uid://lycd2d7vep2f" path="res://scripts/camera_controller.gd" id="2_camera"]
+[ext_resource type="Script" uid="uid://shqirscvgjr3" path="res://scripts/render_pass_template.gd" id="3_h2yge"]
+
+[sub_resource type="CompositorEffect" id="CompositorEffect_1bvp3"]
+resource_local_to_scene = false
+resource_name = ""
+enabled = true
+effect_callback_type = 4
+needs_motion_vectors = false
+needs_normal_roughness = false
+script = ExtResource("1_0xm2m")
+metadata/_custom_type_script = "uid://dknsrgisuc3fo"
+
+[sub_resource type="Compositor" id="Compositor_7dm0k"]
+compositor_effects = Array[CompositorEffect]([SubResource("CompositorEffect_1bvp3")])
+
+[node name="Node3D" type="Node3D" unique_id=1616096227]
+
+[node name="Camera3D" type="Camera3D" parent="." unique_id=1914170332]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+compositor = SubResource("Compositor_7dm0k")
+near = 0.001
+script = ExtResource("2_1bvp3")
+
+[node name="CameraController" type="Node" parent="Camera3D" unique_id=1325854403]
+script = ExtResource("2_camera")
+
+[node name="Node3" type="Node" parent="." unique_id=157709085]
+script = ExtResource("3_h2yge")
+compute_shader_path = "uid://dr7hlrv14dnji"
+page_table_size = 128
+clear_color = Color(0.2, 0.2, 0.2, 0)
+enable_depth_test = true
+cull_mode = 1
+world_scale = Vector3(100, 100, 100)
+sdf_is_static = true
