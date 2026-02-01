@@ -455,7 +455,7 @@ bool trace_sparse_block(
                     result.world_pos = transform_position_to_world(local_hit_pos);
                     
                     // 纹理坐标
-                    vec3 normalized_coord = local_hit_pos / float(u_page_table_size);
+                    vec3 normalized_coord = local_hit_pos / vec3(u_page_table_size);
                     result.tex_coord = normalized_coord * 2.0 - 1.0;
                     
                     // SDF 值
@@ -533,8 +533,10 @@ RayHitResult trace_ray(vec3 ray_origin, vec3 ray_dir) {
     vec3 local_ray_dir = ray_dir;
     transform_ray_to_local(local_ray_origin, local_ray_dir);
 
+    // 使用最长边作为立方体映射基准
+    float max_dim = float(u_page_table_max_dim);
     vec3 local_min = vec3(0.0);
-    vec3 local_max = vec3(u_page_table_size);
+    vec3 local_max = vec3(max_dim);  // 立方体边界
 
     float tMin, tMax;
     if (!ray_aabb_intersection(local_ray_origin, local_ray_dir, local_min, local_max, tMin, tMax)) {
@@ -556,12 +558,12 @@ RayHitResult trace_ray(vec3 ray_origin, vec3 ray_dir) {
     // 将射线起点转换到 sparse_index 空间（page_table 坐标 / 4）
     vec3 sparse_origin = traversal_origin / float(SPARSE_BLOCK_SIZE);
     vec3 sparse_dir = local_ray_dir; // 方向保持不变，但 tDelta 会相应缩放
-    int sparse_size = int(u_sparse_index_size);
+    ivec3 sparse_size = ivec3(u_sparse_index_size);
     
     // 初始化 sparse DDA
-    vec3 clamped_sparse_origin = clamp(sparse_origin, vec3(DDA_EPSILON), vec3(float(sparse_size) - DDA_EPSILON));
+    vec3 clamped_sparse_origin = clamp(sparse_origin, vec3(DDA_EPSILON), vec3(sparse_size) - vec3(DDA_EPSILON));
     ivec3 sparse_voxel = ivec3(floor(clamped_sparse_origin));
-    sparse_voxel = clamp(sparse_voxel, ivec3(0), ivec3(sparse_size - 1));
+    sparse_voxel = clamp(sparse_voxel, ivec3(0), sparse_size - ivec3(1));
     
     // 计算 Sparse DDA 参数
     ivec3 sparse_step = dda_compute_step(sparse_dir);
@@ -572,7 +574,7 @@ RayHitResult trace_ray(vec3 ray_origin, vec3 ray_dir) {
     // Sparse DDA 主循环
     for (int sparse_i = 0; sparse_i < MAX_SPARSE_STEPS; sparse_i++) {
         // 边界检查
-        if (any(lessThan(sparse_voxel, ivec3(0))) || any(greaterThanEqual(sparse_voxel, ivec3(sparse_size)))) {
+        if (any(lessThan(sparse_voxel, ivec3(0))) || any(greaterThanEqual(sparse_voxel, sparse_size))) {
             return result;
         }
         

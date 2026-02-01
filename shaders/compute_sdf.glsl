@@ -55,8 +55,8 @@ layout(set = 0, binding = 4, r32ui) uniform uimage3D sparse_index;
 
 // ==================== Push Constants ====================
 // 与 uniforms.glsl 保持一致的完整结构（128 bytes）
-//   packed0: time, aspect, fov, near_plane (16 bytes)
-//   packed1: atlas_size, page_table_size, block_size, far_plane_bits (16 bytes)
+//   packed0: time, aspect, fov, far_plane (16 bytes)
+//   packed1: atlas_size, page_table_size.x, page_table_size.y, page_table_size.z (16 bytes)
 //   Camera: pos(xyz,viewport_width), forward(xyz,viewport_height), up(xyz,pad) (48 bytes)
 //   WorldTransform: pos, rot, scl (48 bytes)
 
@@ -71,8 +71,8 @@ struct WorldTransform {
 };
 
 layout(push_constant) uniform PushConstants {
-    vec4 packed0;     // time, aspect, fov, near_plane
-    uvec4 packed1;    // atlas_size, page_table_size, block_size, far_plane_bits
+    vec4 packed0;     // time, aspect, fov, far_plane
+    uvec4 packed1;    // atlas_size, page_table_size.x, page_table_size.y, page_table_size.z
     Camera camera;
     WorldTransform world;
 } params;
@@ -81,14 +81,19 @@ layout(push_constant) uniform PushConstants {
 #define u_time params.packed0.x
 #define u_aspect params.packed0.y
 #define u_fov params.packed0.z
-#define u_near_plane params.packed0.w
-#define u_far_plane uintBitsToFloat(params.packed1.w)
+#define u_far_plane params.packed0.w
 
 // 虚拟纹理参数
 #define u_atlas_size params.packed1.x
-#define u_page_table_size params.packed1.y
-#define u_block_size params.packed1.z
-#define u_sparse_index_size (u_page_table_size / 4u)  // 稀疏索引纹理大小
+#define u_page_table_size_x params.packed1.y
+#define u_page_table_size_y params.packed1.z
+#define u_page_table_size_z params.packed1.w
+#define u_page_table_size uvec3(u_page_table_size_x, u_page_table_size_y, u_page_table_size_z)
+#define u_sparse_index_size ((u_page_table_size + 3u) / 4u)  // 稀疏索引纹理大小
+
+// 常量定义
+#define u_block_size 4u                   // Block 尺寸（常量）
+#define u_near_plane 0.1                  // 近裁剪面（常量）
 
 // 相机参数
 #define u_cam_pos params.camera.pos.xyz
@@ -172,8 +177,8 @@ float sdf_torus(vec3 pos, vec3 center, vec2 radii) {
 // pos: page_table 空间坐标 [0, page_table_size]
 // 返回: 上方为正，下方为负
 float sdf_terrain(vec3 pos) {
-    // 归一化到 [0, 1] 范围
-    float size = float(u_page_table_size);
+    // 归一化到 [0, 1] 范围（各轴独立归一化）
+    vec3 size = vec3(u_page_table_size);
     vec3 p = pos / size;
     
     // 基础平面高度 0.4
@@ -186,14 +191,29 @@ float sdf_terrain(vec3 pos) {
     // 时间动画：轻微波动
     //height += sin(u_time * 0.5 + uv.x * 10.0) * 0.01;
     
-    // 返回到 page_table 空间的 SDF
-    return (p.y - height) * size;
+    // 返回到 page_table 空间的 SDF（使用 Y 轴尺寸作为基准）
+    return (p.y - height) * size.y;
 }
 
 // ==================== 场景 SDF 定义 ====================
 // 在此定义当前场景的 SDF（可自由组合上述基础函数）
+// 使用 page_table_size 的最长边映射为立方体进行采样
 float scene_sdf(vec3 pos) {
-    return sdf_terrain(pos);
+    // 获取 page_table 尺寸
+    vec3 size = vec3(u_page_table_size);
+    
+    // 使用最长边作为立方体边长，将非立方体映射到立方体空间
+    float max_dim = max(max(size.x, size.y), size.z);
+    
+    // 将 pos 从 page_table 空间 [0, size] 映射到立方体空间 [0, max_dim]
+    // 保持各轴比例一致，以最长边为基准
+    vec3 cube_pos = pos;  // 坐标不变，SDF 在立方体空间中定义
+    
+    // 圆环在立方体空间的中心和大小
+    vec3 center = size * 0.5;  // 场景中心
+    vec2 scaled_radii = vec2(1.0, 0.3) * max_dim * 0.25;  // 以最长边为基准缩放
+    
+    return sdf_torus(cube_pos, center, scaled_radii);
 }
 
 // ==================== 包围盒函数 ====================
@@ -205,8 +225,8 @@ void bbox_init_counter(uint initial_count) {
         // 初始化 bbox_data 数组的初始值
         // bbox_data[0] = min (初始值设为 page_table_size，atomicMin会更新为实际最小值)
         // bbox_data[1] = max (初始值设为 0，atomicMax会更新为实际最大值)
-        int page_size = int(u_page_table_size);
-        bounding_box_array.bbox_data[0] = ivec4(page_size, page_size, page_size, 0);
+        ivec3 page_size = ivec3(u_page_table_size);
+        bounding_box_array.bbox_data[0] = ivec4(page_size, 0);
         bounding_box_array.bbox_data[1] = ivec4(0, 0, 0, 0);
     }
 }
@@ -264,9 +284,9 @@ void sparse_index_update(ivec3 voxel_coord, uint block_ptr_val) {
     // 计算对应的稀疏索引坐标（page_table 坐标 / 4）
     ivec3 sparse_coord = voxel_coord / 4;
     
-    // 边界检查
-    int sparse_size = int(u_sparse_index_size);
-    if (any(greaterThanEqual(sparse_coord, ivec3(sparse_size)))) {
+    // 边界检查（u_sparse_index_size 是 uvec3）
+    ivec3 sparse_size = ivec3(u_sparse_index_size);
+    if (any(greaterThanEqual(sparse_coord, sparse_size))) {
         return;
     }
     

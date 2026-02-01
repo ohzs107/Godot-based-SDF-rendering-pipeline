@@ -4,8 +4,8 @@
 // 该文件应该最先被include，为后续的shader文件提供基础定义
 //
 // Push Constants 结构（128 bytes）:
-//   packed0: time, aspect, fov, near_plane (16 bytes)
-//   packed1: atlas_size, page_table_size, block_size, far_plane_bits (16 bytes)
+//   packed0: time, aspect, fov, far_plane (16 bytes)
+//   packed1: atlas_size, page_table_size.x, page_table_size.y, page_table_size.z (16 bytes)
 //   Camera: pos(xyz,viewport_width), forward(xyz,viewport_height), up(xyz,pad) (48 bytes)
 //   WorldTransform: pos(xyz,pad), rot(xyz,pad), scl(xyz,pad) (48 bytes)
 
@@ -36,7 +36,8 @@ layout(set = 0, binding = 4) uniform usampler3D sparse_index;
 
 layout(push_constant) uniform PushConstants {
     vec4 packed0;     // time, aspect, fov, near_plane
-    uvec4 packed1;    // atlas_size, page_table_size, block_size, far_plane_bits
+    uvec4 packed1;    // atlas_size, page_table_size.x, page_table_size.y, page_table_size.z
+
     Camera camera;
     WorldTransform world;
 } params;
@@ -98,14 +99,20 @@ layout(set = 0, binding = 3, std430) readonly buffer MatrixBuffer {
 #define u_time params.packed0.x           // 当前时间（秒）
 #define u_aspect params.packed0.y         // 屏幕宽高比
 #define u_fov params.packed0.z            // 相机垂直视场角（弧度）
-#define u_near_plane params.packed0.w     // 近裁剪面
-#define u_far_plane uintBitsToFloat(params.packed1.w) // 远裁剪面（从uint bits转换）
+#define u_far_plane params.packed0.w      // 远裁剪面
 
 // 虚拟纹理参数
 #define u_atlas_size params.packed1.x     // 物理体素纹理（atlas）尺寸
-#define u_page_table_size params.packed1.y // 虚拟体素空间（page table）尺寸
-#define u_block_size params.packed1.z     // 单个block的体素边长
-#define u_sparse_index_size (u_page_table_size / 4u) // 稀疏索引纹理大小
+#define u_page_table_size_x params.packed1.y // 虚拟体素空间 X 尺寸
+#define u_page_table_size_y params.packed1.z // 虚拟体素空间 Y 尺寸
+#define u_page_table_size_z params.packed1.w // 虚拟体素空间 Z 尺寸
+#define u_page_table_size uvec3(u_page_table_size_x, u_page_table_size_y, u_page_table_size_z) // uvec3 便捷宏
+#define u_page_table_max_dim max(max(u_page_table_size_x, u_page_table_size_y), u_page_table_size_z) // 最长边（用于立方体映射）
+#define u_sparse_index_size ((u_page_table_size + 3u) / 4u) // 稀疏索引纹理大小（向上取整）
+
+// 常量定义
+#define u_block_size 4u                   // Block 尺寸（常量）
+#define u_near_plane 0.1                  // 近裁剪面（常量）
 #define SPARSE_BLOCK_SIZE 4               // 每个稀疏索引体素对应的 page_table 区域边长
 
 // 相机参数

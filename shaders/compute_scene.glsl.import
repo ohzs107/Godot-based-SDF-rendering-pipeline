@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://cceepu5tmuy24"
+path="res://.godot/imported/compute_scene.glsl-8c1ae31ac51ce7939c2c8749db067dee.res"
+
+[deps]
+
+source_file="res://shaders/compute_scene.glsl"
+dest_files=["res://.godot/imported/compute_scene.glsl-8c1ae31ac51ce7939c2c8749db067dee.res"]
+
+[params]
+

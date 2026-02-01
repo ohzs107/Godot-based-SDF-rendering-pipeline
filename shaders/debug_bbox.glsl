@@ -8,7 +8,7 @@ layout(location = 0) in vec3 inPosition; // 虽然不使用，但需要定义
 
 layout(push_constant) uniform PushConstants {
     vec4 packed0;    // x=time, y=aspect, z=fov(radians), w=padding
-    uvec4 packed1;   // x=atlas_size, y=page_table_size, z=block_size, w=padding
+    uvec4 packed1;   // x=atlas_size, y=page_table_size_x, z=page_table_size_y, w=page_table_size_z
     vec4 cam_pos;    // xyz=camera position, w=padding
     vec4 cam_forward;// xyz=camera forward direction, w=padding
     vec4 cam_up;     // xyz=camera up direction, w=padding
@@ -21,7 +21,8 @@ layout(push_constant) uniform PushConstants {
 
 #define u_aspect params.packed0.y
 #define u_fov params.packed0.z
-#define u_page_table_size params.packed1.y
+#define u_page_table_size uvec3(params.packed1.y, params.packed1.z, params.packed1.w)
+#define u_page_table_max_dim max(max(params.packed1.y, params.packed1.z), params.packed1.w) // 最长边
 #define u_world_pos params.world_pos.xyz
 #define u_world_rot params.world_rot.xyz
 #define u_world_scl params.world_scl.xyz
@@ -38,10 +39,11 @@ mat3 euler_to_rotation_matrix(vec3 euler) {
     );
 }
 
-// 局部位置到世界空间变换（局部定义）
+// 局部位置到世界空间变换（使用最长边映射为立方体）
 vec3 local_to_world(vec3 local_pos) {
     mat3 rot = euler_to_rotation_matrix(u_world_rot);
-    vec3 p = local_pos / float(u_page_table_size) - 0.5;
+    float max_dim = float(u_page_table_max_dim);
+    vec3 p = local_pos / max_dim - 0.5;
     return u_world_pos + rot * (p * u_world_scl);
 }
 

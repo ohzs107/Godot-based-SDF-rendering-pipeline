@@ -238,15 +238,7 @@ func _execute_render_queue(time: float, aspect: float, fov_rad: float,
 		var push_constants: PackedByteArray
 		if render_pass.has_method("build_push_constants"):
 			push_constants = render_pass.call("build_push_constants", time)
-		else:
-			# 使用通用 push constants（兼容旧版本）
-			push_constants = _build_generic_push_constants(
-				time, aspect, fov_rad, 
-				render_pass.atlas_size, render_pass.page_table_size, render_pass.block_size,
-				cam_pos, cam_forward, cam_up,
-				render_pass.world_position, render_pass.world_rotation, render_pass.world_scale,
-				0.1, 1000.0, viewport_size
-			)
+		
 		
 		# 第一个 Pass 清屏，后续 Pass 叠加渲染
 		# render() 方法会自动执行 Compute Shader（如果有）

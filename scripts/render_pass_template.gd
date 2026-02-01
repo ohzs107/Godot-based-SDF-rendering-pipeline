@@ -15,8 +15,9 @@ extends Node
 @export_file("*.glsl") var compute_shader_path: String = ""
 
 @export_group("Virtual Texturing")
-@export_range(32, 512, 32) var atlas_size: int = 128
-@export_range(16, 512, 16) var page_table_size: int = 64
+@export_range(32, 1024, 32) var atlas_size: int = 128
+## Page Table 尺寸（支持非立方体，xyz 分别设置，最长边用于立方体映射）
+@export var page_table_size: Vector3i = Vector3i(64, 64, 64)
 @export_range(2, 8, 2) var block_size: int = 4
 
 @export_group("Rendering")
@@ -96,7 +97,7 @@ func initialize(p_rd: RenderingDevice, fb_format: int) -> bool:
 	if not compute_shader_path.is_empty():
 		compute_compiler = Compile_ComputeShader.new()
 		if compute_compiler.initialize(rd, compute_shader_path, _build_compute_uniforms()):
-			compute_compiler.dispatch_size = Vector3i(page_table_size, page_table_size, page_table_size)
+			compute_compiler.dispatch_size = page_table_size
 			has_compute_shader = true
 		else:
 			push_warning("RenderPassTemplate: Failed to create compute shader")
@@ -219,12 +220,11 @@ func build_push_constants(time: float = -1.0) -> PackedByteArray:
 	matrix.time = time
 	
 	var buffer = PackedByteArray()
-	# packed0: time, aspect, fov, near_plane (16 bytes)
-	buffer.append_array(PackedFloat32Array([time, matrix.aspect, matrix.fov, matrix.near_plane]).to_byte_array())
-	# packed1: atlas_size, page_table_size, block_size, far_plane_bits (16 bytes)
-	var far_bits = PackedFloat32Array([matrix.far_plane]).to_byte_array().decode_u32(0)
-	buffer.append_array(PackedInt32Array([atlas_size, page_table_size, block_size, far_bits]).to_byte_array())
-	# 矩阵数据 (96 bytes)
+	# packed0: time, aspect, fov, far_plane (16 bytes)
+	buffer.append_array(PackedFloat32Array([time, matrix.aspect, matrix.fov, matrix.far_plane]).to_byte_array())
+	# packed1: atlas_size, page_table_size.x, page_table_size.y, page_table_size.z (16 bytes)
+	buffer.append_array(PackedInt32Array([atlas_size, page_table_size.x, page_table_size.y, page_table_size.z]).to_byte_array())
+	# 矩阵数据 (96 bytes) - 总计 128 bytes (16 + 16 + 96)
 	buffer.append_array(matrix.build_matrix_push_constants())
 	return buffer
 
@@ -275,7 +275,7 @@ func _build_bbox_reset_data() -> PackedByteArray:
 	var data = PackedByteArray()
 	data.append_array(PackedInt32Array([0, 0, 0, 0]).to_byte_array())
 	for i in range(MAX_DEBUG_BBOXES):
-		data.append_array(PackedInt32Array([64, 64, 64, 0]).to_byte_array())
+		data.append_array(PackedInt32Array([page_table_size.x, page_table_size.y, page_table_size.z, 0]).to_byte_array())
 		data.append_array(PackedInt32Array([0, 0, 0, 0]).to_byte_array())
 	return data
 
@@ -293,12 +293,12 @@ func _create_virtual_textures() -> bool:
 		push_error("RenderPassTemplate: Failed to create data_atlas")
 		return false
 	
-	# Page Table
+	# Page Table（支持非立方体尺寸）
 	var page_format = RDTextureFormat.new()
 	page_format.format = RenderingDevice.DATA_FORMAT_R32_UINT
-	page_format.width = page_table_size
-	page_format.height = page_table_size
-	page_format.depth = page_table_size
+	page_format.width = page_table_size.x
+	page_format.height = page_table_size.y
+	page_format.depth = page_table_size.z
 	page_format.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_CAN_UPDATE_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_TO_BIT
 	page_format.texture_type = RenderingDevice.TEXTURE_TYPE_3D
 	page_table = rd.texture_create(page_format, RDTextureView.new())
@@ -306,14 +306,16 @@ func _create_virtual_textures() -> bool:
 		push_error("RenderPassTemplate: Failed to create page_table")
 		return false
 	
-	# Sparse Index（稀疏索引纹理，大小为 page_table_size / 4）
+	# Sparse Index（稀疏索引纹理，大小为 page_table_size / 4，向上取整）
 	# 每个体素对应 page_table 的 4×4×4 区域，用于加速空间跳过
-	var sparse_index_size = max(1, page_table_size / 4)
+	var sparse_index_size_x = maxi(1, (page_table_size.x + 3) / 4)
+	var sparse_index_size_y = maxi(1, (page_table_size.y + 3) / 4)
+	var sparse_index_size_z = maxi(1, (page_table_size.z + 3) / 4)
 	var sparse_format = RDTextureFormat.new()
 	sparse_format.format = RenderingDevice.DATA_FORMAT_R32_UINT  # 与 page_format 一致
-	sparse_format.width = sparse_index_size
-	sparse_format.height = sparse_index_size
-	sparse_format.depth = sparse_index_size
+	sparse_format.width = sparse_index_size_x
+	sparse_format.height = sparse_index_size_y
+	sparse_format.depth = sparse_index_size_z
 	sparse_format.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_CAN_UPDATE_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_TO_BIT
 	sparse_format.texture_type = RenderingDevice.TEXTURE_TYPE_3D
 	sparse_index = rd.texture_create(sparse_format, RDTextureView.new())

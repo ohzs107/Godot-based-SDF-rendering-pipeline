@@ -155,14 +155,14 @@ struct SparseDDAState {
     vec3 tDelta;          // 每步的 t 增量（= SPARSE_BLOCK_SIZE / |dir|）
     vec3 traversal_origin; // page_table 空间中的遍历起点
     vec3 dir;             // 射线方向
-    int sparse_size;      // sparse_index 纹理尺寸
+    ivec3 sparse_size;    // sparse_index 纹理尺寸（支持各轴独立）
 };
 
 // 初始化稀疏索引 DDA
 // traversal_origin: page_table 空间中的遍历起点
 // dir: 射线方向
-// sparse_size: sparse_index 纹理尺寸
-SparseDDAState init_sparse_dda(vec3 traversal_origin, vec3 dir, int sparse_size) {
+// sparse_size: sparse_index 纹理尺寸（各轴独立）
+SparseDDAState init_sparse_dda(vec3 traversal_origin, vec3 dir, ivec3 sparse_size) {
     SparseDDAState state;
     state.traversal_origin = traversal_origin;
     state.dir = dir;
@@ -172,9 +172,9 @@ SparseDDAState init_sparse_dda(vec3 traversal_origin, vec3 dir, int sparse_size)
     vec3 sparse_origin = traversal_origin / float(SPARSE_BLOCK_SIZE);
     
     // 计算初始 sparse voxel
-    vec3 clamped_sparse_origin = clamp(sparse_origin, vec3(DDA_EPSILON), vec3(float(sparse_size) - DDA_EPSILON));
+    vec3 clamped_sparse_origin = clamp(sparse_origin, vec3(DDA_EPSILON), vec3(sparse_size) - vec3(DDA_EPSILON));
     state.voxel = ivec3(floor(clamped_sparse_origin));
-    state.voxel = clamp(state.voxel, ivec3(0), ivec3(sparse_size - 1));
+    state.voxel = clamp(state.voxel, ivec3(0), sparse_size - ivec3(1));
     
     // 计算步进方向
     state.step.x = (abs(dir.x) < DDA_EPSILON) ? 0 : ((dir.x > 0.0) ? 1 : -1);
@@ -225,7 +225,7 @@ float sparse_dda_get_min_t(SparseDDAState state) {
 
 // 检查 sparse voxel 是否在有效范围内
 bool sparse_dda_in_bounds(SparseDDAState state) {
-    return !any(lessThan(state.voxel, ivec3(0))) && !any(greaterThanEqual(state.voxel, ivec3(state.sparse_size)));
+    return !any(lessThan(state.voxel, ivec3(0))) && !any(greaterThanEqual(state.voxel, state.sparse_size));
 }
 
 // ==================== Page Table DDA (第二级) ====================

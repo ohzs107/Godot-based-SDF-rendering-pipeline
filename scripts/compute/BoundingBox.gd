@@ -18,8 +18,15 @@ func _init(p_min: Vector3 = Vector3.ZERO, p_max: Vector3 = Vector3.ONE) -> void:
 	bb_max = p_max
 
 ## 从 page_table_size 创建包围盒（局部空间 [0, size]）
-static func from_page_table_size(size: int) -> BoundingBox:
-	return BoundingBox.new(Vector3.ZERO, Vector3(size, size, size))
+## 支持 Vector3i（非立方体尺寸）和 int（立方体尺寸）
+static func from_page_table_size(size) -> BoundingBox:
+	if size is Vector3i:
+		return BoundingBox.new(Vector3.ZERO, Vector3(size))
+	elif size is int:
+		return BoundingBox.new(Vector3.ZERO, Vector3(size, size, size))
+	else:
+		push_error("BoundingBox.from_page_table_size(): Invalid size type, expected Vector3i or int")
+		return BoundingBox.new(Vector3.ZERO, Vector3.ONE)
 
 ## 从两个点创建包围盒
 static func from_points(p_min: Vector3, p_max: Vector3) -> BoundingBox:

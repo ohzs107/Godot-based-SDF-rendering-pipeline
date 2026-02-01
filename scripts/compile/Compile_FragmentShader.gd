@@ -208,7 +208,7 @@ func _compile_shader() -> bool:
 		var full_error = "Compile_FragmentShader: Vertex shader compile error in: " + shader_path + "\n" + vertex_error
 		push_error(full_error)
 		print(full_error)  # 确保控制台显示错误
-		_quit_on_error(full_error)
+		#_quit_on_error(full_error)
 		return false
 	
 	var fragment_error = spirv.get_stage_compile_error(RenderingDevice.SHADER_STAGE_FRAGMENT)
@@ -217,7 +217,7 @@ func _compile_shader() -> bool:
 		var full_error = "Compile_FragmentShader: Fragment shader compile error in: " + shader_path + "\n" + fragment_error
 		push_error(full_error)
 		print(full_error)  # 确保控制台显示错误
-		_quit_on_error(full_error)
+		#_quit_on_error(full_error)
 		return false
 	
 	shader = rd.shader_create_from_spirv(spirv)

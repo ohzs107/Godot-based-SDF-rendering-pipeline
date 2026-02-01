@@ -224,10 +224,10 @@ float debug_wireframe_cube_transformed(vec3 ray_origin, vec3 ray_dir, float thic
     float local_thickness = thickness / avg_scale;
     
     // 在局部空间渲染单位立方体线框 (中心在 page_table_size/2)
-    vec3 local_center = vec3(float(u_page_table_size) * 0.5);
-    float local_half_size = float(u_page_table_size) * 0.5;
+    vec3 local_center = vec3(u_page_table_size) * 0.5;
+    vec3 local_half_size = vec3(u_page_table_size) * 0.5;
     
-    return debug_wireframe_cube(local_center, local_half_size, local_ray_origin, local_ray_dir, local_thickness);
+    return debug_wireframe_cube(local_center, local_half_size.x, local_ray_origin, local_ray_dir, local_thickness);
 }
 
 // 带颜色的世界变换立方体线框渲染
@@ -329,7 +329,7 @@ float _ray_plane_t(vec3 ro, vec3 inv_rd, int axis, float plane_coord) {
 // 检查射线与整数平面交点处是否命中网格线
 // 在交点处，检查另外两个坐标是否接近整数
 bool _check_plane_intersection(vec3 ro, vec3 rd, vec3 inv_rd, int axis, float plane_coord, 
-                                float t_enter, float t_exit, float grid_size, float thickness) {
+                                float t_enter, float t_exit, vec3 grid_size, float thickness) {
     float t = _ray_plane_t(ro, inv_rd, axis, plane_coord);
     if (t < t_enter || t > t_exit) return false;
     
@@ -341,16 +341,16 @@ bool _check_plane_intersection(vec3 ro, vec3 rd, vec3 inv_rd, int axis, float pl
     // 根据当前轴，检查另外两个轴
     if (axis == 0) {
         // X平面，检查 Y 或 Z 是否接近整数
-        if (d.y < thickness && p.z >= 0.0 && p.z <= grid_size) return true;
-        if (d.z < thickness && p.y >= 0.0 && p.y <= grid_size) return true;
+        if (d.y < thickness && p.z >= 0.0 && p.z <= grid_size.z) return true;
+        if (d.z < thickness && p.y >= 0.0 && p.y <= grid_size.y) return true;
     } else if (axis == 1) {
         // Y平面，检查 X 或 Z 是否接近整数
-        if (d.x < thickness && p.z >= 0.0 && p.z <= grid_size) return true;
-        if (d.z < thickness && p.x >= 0.0 && p.x <= grid_size) return true;
+        if (d.x < thickness && p.z >= 0.0 && p.z <= grid_size.z) return true;
+        if (d.z < thickness && p.x >= 0.0 && p.x <= grid_size.x) return true;
     } else {
         // Z平面，检查 X 或 Y 是否接近整数
-        if (d.x < thickness && p.y >= 0.0 && p.y <= grid_size) return true;
-        if (d.y < thickness && p.x >= 0.0 && p.x <= grid_size) return true;
+        if (d.x < thickness && p.y >= 0.0 && p.y <= grid_size.y) return true;
+        if (d.y < thickness && p.x >= 0.0 && p.x <= grid_size.x) return true;
     }
     return false;
 }
@@ -368,9 +368,11 @@ float debug_page_table_grid_transformed(vec3 ray_origin, vec3 ray_dir, float thi
     float avg_scale = pow(u_world_scl.x * u_world_scl.y * u_world_scl.z, 1.0 / 3.0);
     float local_thickness = thickness / avg_scale;
     
-    float grid_size = float(u_page_table_size);
+    // 使用最长边作为立方体映射基准
+    float max_dim = float(u_page_table_max_dim);
+    vec3 grid_size = vec3(u_page_table_size);
     vec3 grid_min = vec3(0.0);
-    vec3 grid_max = vec3(grid_size);
+    vec3 grid_max = vec3(max_dim);  // 使用立方体边界
     
     // 计算射线与包围盒的交点（用于裁剪）
     vec3 inv_rd = 1.0 / rd;

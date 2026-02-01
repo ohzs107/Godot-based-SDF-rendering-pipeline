@@ -159,7 +159,7 @@ func _compile_shader() -> bool:
 		var full_error = "Compile_ComputeShader: Compute shader compile error in: " + shader_path + "\n" + compute_error
 		push_error(full_error)
 		print(full_error)  # 确保控制台显示错误
-		_quit_on_error(full_error)
+		#_quit_on_error(full_error)
 		return false
 	
 	shader = rd.shader_create_from_spirv(spirv)

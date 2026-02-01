@@ -1,7 +1,8 @@
-//  Cache bust: 2024-06-10 - force recompile
+//    Cache bust: 2024-06-10 - force recompile
 #[vertex] 
 #version 450
- 
+  
+  
 #include "include/uniforms.glsl"
 #include "include/matrix_buffer.glsl"
 #include "include/transform.glsl"
@@ -14,7 +15,7 @@ layout(location = 1) out vec3 fragRayOrigin;
 void main() {
     // inPosition 是 page_table 局部空间坐标 [0, page_table_size]
     // 先变换到世界空间
-    vec3 world_pos = transform_position_to_world(inPosition);
+    vec3 world_pos = transform_position_to_world(vec3(inPosition.x, inPosition.y, inPosition.z));
     
     // 世界空间 -> 相机空间
     mat4 view_matrix = get_world_to_camera_matrix();
@@ -191,9 +192,9 @@ void main() {
     } */
     
     // 世界原点红球
-    float sphere_t = ray_sphere_intersect(fragRayOrigin, rd, vec3(0.0), 0.1);
+    /* float sphere_t = ray_sphere_intersect(fragRayOrigin, rd, vec3(0.0), 0.1);
     if (sphere_t > 0.0 && sphere_t < closest_t) {
         outColor = vec4(1.0, 0.0, 0.0, 1.0);
-    }
+    } */
     
 }

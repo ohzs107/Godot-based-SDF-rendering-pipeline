@@ -41,8 +41,8 @@ var world_pos: Vector3 = Vector3.ZERO
 var world_rot: Vector3 = Vector3.ZERO
 ## 物体缩放
 var world_scl: Vector3 = Vector3.ONE
-## page_table 尺寸（局部空间范围 [0, page_table_size]）
-var page_table_size: int = 64
+## page_table 尺寸（支持非立方体，各轴独立设置）
+var page_table_size: Vector3i = Vector3i(64, 64, 64)
 
 # ==================== 构造函数 ====================
 
@@ -80,7 +80,7 @@ func set_world_transform(transform: Transform3D) -> void:
 	world_scl = transform.basis.get_scale()
 
 ## 设置物体变换参数（分别设置）
-func set_world_params(pos: Vector3, rot: Vector3, scl: Vector3, pt_size: int = 64) -> void:
+func set_world_params(pos: Vector3, rot: Vector3, scl: Vector3, pt_size: Vector3i = Vector3i(64, 64, 64)) -> void:
 	world_pos = pos
 	world_rot = rot
 	world_scl = scl
@@ -229,7 +229,7 @@ func screen_to_world(screen_pos: Vector2, depth: float) -> Vector3:
 ## 返回变换后的 [ray_origin, ray_dir]
 func transform_ray_to_local(ray_origin: Vector3, ray_dir: Vector3) -> Array:
 	var inv_rot = euler_to_rotation_matrix(world_rot).transposed()
-	var size = float(page_table_size)
+	var size = Vector3(page_table_size)
 	
 	# 逆变换：平移 -> 旋转 -> 缩放 -> 归一化空间转回 page_table 空间
 	var p = inv_rot * (ray_origin - world_pos) / world_scl
@@ -241,7 +241,7 @@ func transform_ray_to_local(ray_origin: Vector3, ray_dir: Vector3) -> Array:
 ## 将局部位置变换到世界空间 (对应 GLSL: transform_position_to_world)
 func transform_position_to_world(local_pos: Vector3) -> Vector3:
 	var rot = euler_to_rotation_matrix(world_rot)
-	var p = local_pos / float(page_table_size) - Vector3(0.5, 0.5, 0.5)
+	var p = local_pos / Vector3(page_table_size) - Vector3(0.5, 0.5, 0.5)
 	return world_pos + rot * (p * world_scl)
 
 ## 将局部法线变换到世界空间 (对应 GLSL: transform_normal_to_world)
@@ -254,7 +254,7 @@ func transform_normal_to_world(local_normal: Vector3) -> Vector3:
 func transform_position_to_local(world_position: Vector3) -> Vector3:
 	var inv_rot = euler_to_rotation_matrix(world_rot).transposed()
 	var p = inv_rot * (world_position - world_pos) / world_scl
-	return (p + Vector3(0.5, 0.5, 0.5)) * float(page_table_size)
+	return (p + Vector3(0.5, 0.5, 0.5)) * Vector3(page_table_size)
 
 # ==================== 投影矩阵 ====================
 

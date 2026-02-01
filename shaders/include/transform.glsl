@@ -114,20 +114,24 @@ vec3 screen_to_world(vec2 screen_pos, float depth) {
 // ==================== 局部空间 <-> 世界空间变换 ====================
 
 // 将世界空间射线变换到局部空间
+// 使用最长边映射为立方体空间，保持等比例
 void transform_ray_to_local(inout vec3 ray_origin, inout vec3 ray_dir) {
     mat3 inv_rot = get_world_rotation_inverse();
-    float size = float(u_page_table_size);
+    float max_dim = float(u_page_table_max_dim);
 
     // 逆变换：平移 -> 旋转 -> 缩放 -> 归一化空间转回 page_table 空间
+    // 使用最长边作为立方体映射基准
     vec3 p = inv_rot * (ray_origin - u_world_pos) / u_world_scl;
     ray_dir = normalize(inv_rot * ray_dir / u_world_scl);
-    ray_origin = (p + 0.5) * size;
+    ray_origin = (p + 0.5) * max_dim;
 }
 
 // 将局部位置变换到世界空间
+// 使用最长边映射为立方体空间，保持等比例
 vec3 transform_position_to_world(vec3 local_pos) {
     mat3 rot = get_world_rotation_matrix();
-    vec3 p = local_pos / float(u_page_table_size) - 0.5;
+    float max_dim = float(u_page_table_max_dim);
+    vec3 p = local_pos / max_dim - 0.5;
     return u_world_pos + rot * (p * u_world_scl);
 }
 
@@ -138,9 +142,10 @@ vec3 transform_normal_to_world(vec3 local_normal) {
 }
 
 // 将世界位置变换到局部空间
+// 使用最长边映射为立方体空间，保持等比例
 vec3 transform_position_to_local(vec3 world_pos) {
     mat3 inv_rot = get_world_rotation_inverse();
-    float size = float(u_page_table_size);
+    float max_dim = float(u_page_table_max_dim);
     vec3 p = inv_rot * (world_pos - u_world_pos) / u_world_scl;
-    return (p + 0.5) * size;
+    return (p + 0.5) * max_dim;
 }
