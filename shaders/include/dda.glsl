@@ -326,3 +326,94 @@ void fine_dda_step(inout FineDDAState state) {
 bool fine_dda_in_block(FineDDAState state) {
     return !any(lessThan(state.voxel, state.block_min)) && !any(greaterThanEqual(state.voxel, state.block_max));
 }
+
+// ==================== 通用 LOD DDA ====================
+// 可缩放的 DDA 遍历，支持任意体素大小（用于 LOD 系统）
+
+// LOD DDA 状态结构
+struct LodDDAState {
+    ivec3 voxel;          // 当前体素坐标（在 LOD 空间）
+    ivec3 step;           // 步进方向
+    vec3 tMaxVec;         // 到达下一个体素边界的 t 值
+    vec3 tDelta;          // 每步的 t 增量
+    vec3 origin;          // 遍历起点（在 LOD 空间）
+    vec3 dir;             // 射线方向（原始方向）
+    ivec3 grid_size;      // LOD 网格尺寸
+    float t_offset;       // 从射线原点到遍历起点的 t 值（在 LOD 空间）
+};
+
+// 初始化 LOD DDA
+// scaled_origin: LOD 空间中的射线原点（原始原点 / divisor）
+// ray_dir: 原始射线方向（未缩放）
+// grid_size: LOD 纹理尺寸（各轴可不同）
+// 返回: 是否成功初始化（如果射线未与网格相交则返回 false）
+bool init_lod_dda(vec3 scaled_origin, vec3 ray_dir, ivec3 grid_size, out LodDDAState state) {
+    state.dir = ray_dir;
+    state.grid_size = grid_size;
+    state.origin = scaled_origin;
+    
+    // 计算射线与 LOD 空间 AABB 的交点
+    vec3 grid_min = vec3(0.0);
+    vec3 grid_max = vec3(grid_size);
+    
+    float tMin, tMax;
+    if (!ray_aabb_intersection(scaled_origin, ray_dir, grid_min, grid_max, tMin, tMax)) {
+        return false;
+    }
+    
+    // 检查 tMax 是否为有效值（避免无限循环）
+    if (tMax < 0.0 || tMax > 1e10) {
+        return false;
+    }
+    
+    // 移动到 LOD 空间的起点
+    vec3 traversal_origin = scaled_origin;
+    state.t_offset = 0.0;
+    if (tMin > 0.0) {
+        state.t_offset = tMin + DDA_EPSILON;
+        traversal_origin = scaled_origin + ray_dir * state.t_offset;
+    }
+    
+    // 初始化体素坐标
+    vec3 clamped_origin = clamp(traversal_origin, vec3(DDA_EPSILON), vec3(grid_size) - vec3(DDA_EPSILON));
+    state.voxel = ivec3(floor(clamped_origin));
+    state.voxel = clamp(state.voxel, ivec3(0), grid_size - ivec3(1));
+    
+    // 计算步进方向和 tDelta（体素大小为 1）
+    state.step = dda_compute_step(ray_dir);
+    state.tDelta = dda_compute_tDelta(ray_dir, 1.0);
+    
+    // 计算初始 tMaxVec
+    vec3 voxelBound = vec3(state.voxel) + vec3(greaterThan(state.step, ivec3(0)));
+    state.tMaxVec = max(dda_compute_tMax(clamped_origin, ray_dir, voxelBound), vec3(0.0));
+    
+    return true;
+}
+
+// LOD DDA 单步前进
+void lod_dda_step(inout LodDDAState state) {
+    float min_t = min(min(state.tMaxVec.x, state.tMaxVec.y), state.tMaxVec.z);
+    
+    if (state.tMaxVec.x <= min_t + DDA_EPSILON) {
+        state.voxel.x += state.step.x;
+        state.tMaxVec.x += state.tDelta.x;
+    }
+    if (state.tMaxVec.y <= min_t + DDA_EPSILON) {
+        state.voxel.y += state.step.y;
+        state.tMaxVec.y += state.tDelta.y;
+    }
+    if (state.tMaxVec.z <= min_t + DDA_EPSILON) {
+        state.voxel.z += state.step.z;
+        state.tMaxVec.z += state.tDelta.z;
+    }
+}
+
+// 获取 LOD DDA 当前的最小 t 值（在 LOD 空间中）
+float lod_dda_get_min_t(LodDDAState state) {
+    return min(min(state.tMaxVec.x, state.tMaxVec.y), state.tMaxVec.z);
+}
+
+// 检查 LOD 体素是否在有效范围内
+bool lod_dda_in_bounds(LodDDAState state) {
+    return !any(lessThan(state.voxel, ivec3(0))) && !any(greaterThanEqual(state.voxel, state.grid_size));
+}

@@ -79,11 +79,11 @@ layout(push_constant) uniform PushConstants {
 #define u_time params.packed0.x
 #define u_aspect params.packed0.y
 #define u_fov params.packed0.z
-#define u_far_plane params.packed0.w
+#define u_lod_divisor params.packed0.w    // LOD 除数（1=主 page_table, 4/16/64/128=LOD 级别）
 
 // 虚拟纹理参数
 #define u_atlas_size params.packed1.x
-#define u_page_table_size_x params.packed1.y
+#define u_page_table_size_x params.packed1.y  // 当前 LOD 纹理的实际尺寸
 #define u_page_table_size_y params.packed1.z
 #define u_page_table_size_z params.packed1.w
 #define u_page_table_size uvec3(u_page_table_size_x, u_page_table_size_y, u_page_table_size_z)
@@ -121,9 +121,11 @@ float sdf_torus(vec3 pos, vec3 center, vec2 radii) {
 // ==================== 场景 SDF 定义 ====================
 // 在此定义当前场景的 SDF（可自由组合上述基础函数）
 // 使用 page_table_size 的最长边映射为立方体进行采样
+// 注意：pos 参数已经是原始 page_table 空间坐标（被 lod_divisor 缩放过）
 float scene_sdf(vec3 pos) {
-    // 获取 page_table 尺寸
-    vec3 size = vec3(u_page_table_size);
+    // 获取原始 page_table 尺寸（当前尺寸 * lod_divisor）
+    float lod_div = max(1.0, u_lod_divisor);
+    vec3 size = vec3(u_page_table_size) * lod_div;
     
     // 使用最长边作为立方体边长，将非立方体映射到立方体空间
     float max_dim = max(max(size.x, size.y), size.z);
@@ -260,21 +262,29 @@ void main() {
     uint local_idx = gl_LocalInvocationIndex;
     ivec3 local_offset = ivec3(gl_LocalInvocationID);
     
-    // 边界检查
+    // 边界检查（使用当前 LOD 纹理尺寸）
     if (any(greaterThanEqual(voxel_coord, ivec3(u_page_table_size)))) {
         return;
     }
     
-    // 1. 初始化共享变量和包围盒
+    // LOD divisor: 1=主 page_table, 4/16/64/128=LOD 级别
+    float lod_div = max(1.0, u_lod_divisor);
+    bool is_main_dispatch = (lod_div < 1.5);  // divisor == 1
+    
+    // 1. 初始化共享变量和包围盒（仅主 dispatch 时初始化 bbox）
     if (local_idx == 0) {
         block_ptr = 0;
         block_has_surface = false;
-        bbox_init_counter(1);
+        if (is_main_dispatch) {
+            bbox_init_counter(1);
+        }
     }
     barrier();
     
     // 2. 计算 SDF 值（4×4×4 邻域）
-    vec3 vertex_pos = vec3(voxel_coord) + vec3(local_offset) - 1.0;
+    // 将 voxel_coord 映射到原始 page_table 空间进行 SDF 计算
+    // vertex_pos = (voxel_coord + local_offset - 1) * lod_divisor
+    vec3 vertex_pos = (vec3(voxel_coord) + vec3(local_offset) - 1.0) * lod_div;
     corner_sdf[local_idx] = scene_sdf(vertex_pos);
     barrier();
     
@@ -283,7 +293,10 @@ void main() {
         block_has_surface = pt_detect_surface();
         if (block_has_surface) {
             block_ptr = pt_allocate_block(voxel_coord);
-            bbox_atomic_expand(voxel_coord, 1);
+            // 仅主 dispatch 时更新包围盒（LOD 的包围盒与主 page_table 相同）
+            if (is_main_dispatch) {
+                bbox_atomic_expand(voxel_coord, 1);
+            }
             // 更新稀疏索引纹理
             sparse_index_update(voxel_coord, block_ptr);
         }

@@ -32,6 +32,14 @@ layout(set = 0, binding = 1) uniform usampler3D page_table;
 // 值 > 0 表示该区域内存在活跃的 page_table 条目
 layout(set = 0, binding = 4) uniform usampler3D sparse_index;
 
+// ==================== LOD Page Tables ====================
+// 4 级 LOD page table 纹理，大小分别为 page_table_size 的 1/4, 1/16, 1/64, 1/128
+// 共享同一个 data_atlas
+layout(set = 0, binding = 5) uniform usampler3D lod_page_table_0;  // 1/4
+layout(set = 0, binding = 6) uniform usampler3D lod_page_table_1;  // 1/16
+layout(set = 0, binding = 7) uniform usampler3D lod_page_table_2;  // 1/64
+layout(set = 0, binding = 8) uniform usampler3D lod_page_table_3;  // 1/128
+
 // ==================== Push Constants ====================
 
 layout(push_constant) uniform PushConstants {

@@ -25,26 +25,60 @@ const BBOX_BUFFER_SIZE = 16 + (MAX_DEBUG_BBOXES * 32)
 ## 其他脚本可以通过 CustomizedPipelineV2.render_pass_queue 访问和修改
 static var render_pass_queue: Array[RenderPassTemplate] = []
 
+## 全局 RenderScene 队列（所有 CustomizedPipelineV2 实例共享）
+## RenderScene 继承自 RenderPassTemplate，但需要特殊的 LOD 处理
+static var render_scene_queue: Array[RenderScene] = []
+
 ## 获取全局渲染队列的引用（方便其他脚本使用）
 static func get_render_pass_queue() -> Array[RenderPassTemplate]:
 	return render_pass_queue
+
+## 获取全局 RenderScene 队列的引用
+static func get_render_scene_queue() -> Array[RenderScene]:
+	return render_scene_queue
 
 ## 添加渲染 pass 到全局队列
 static func add_render_pass(render_pass: RenderPassTemplate) -> void:
 	if render_pass and render_pass not in render_pass_queue:
 		render_pass_queue.append(render_pass)
+		# 如果是 RenderScene，也加入 render_scene_queue
+		if render_pass is RenderScene:
+			var render_scene = render_pass as RenderScene
+			if render_scene not in render_scene_queue:
+				render_scene_queue.append(render_scene)
+
+## 添加 RenderScene 到全局队列
+static func add_render_scene(render_scene: RenderScene) -> void:
+	if render_scene:
+		if render_scene not in render_scene_queue:
+			render_scene_queue.append(render_scene)
+		if render_scene not in render_pass_queue:
+			render_pass_queue.append(render_scene)
 
 ## 从全局队列移除渲染 pass
 static func remove_render_pass(render_pass: RenderPassTemplate) -> void:
 	render_pass_queue.erase(render_pass)
+	# 如果是 RenderScene，也从 render_scene_queue 移除
+	if render_pass is RenderScene:
+		render_scene_queue.erase(render_pass as RenderScene)
+
+## 从全局队列移除 RenderScene
+static func remove_render_scene(render_scene: RenderScene) -> void:
+	render_scene_queue.erase(render_scene)
+	render_pass_queue.erase(render_scene)
 
 ## 清空全局渲染队列
 static func clear_render_pass_queue() -> void:
 	render_pass_queue.clear()
+	render_scene_queue.clear()
 
 ## 获取队列中的渲染 pass 数量
 static func get_render_pass_count() -> int:
 	return render_pass_queue.size()
+
+## 获取队列中的 RenderScene 数量
+static func get_render_scene_count() -> int:
+	return render_scene_queue.size()
 
 # ==================== 实例变量 ====================
 
@@ -146,10 +180,38 @@ func _initialize_render_passes_in_queue() -> void:
 	for render_pass in render_pass_queue:
 		if render_pass and is_instance_valid(render_pass):
 			if not render_pass.is_initialized:
-				if render_pass.initialize(rd, fb_format):
-					print("CustomizedPipelineV2: Initialized render pass '%s'" % render_pass.name)
+				# RenderScene 需要特殊初始化（包含 LOD 纹理）
+				if render_pass is RenderScene:
+					if _initialize_render_scene(render_pass as RenderScene):
+						print("CustomizedPipelineV2: Initialized RenderScene '%s'" % render_pass.name)
+					else:
+						push_warning("CustomizedPipelineV2: Failed to initialize RenderScene '%s'" % render_pass.name)
 				else:
-					push_warning("CustomizedPipelineV2: Failed to initialize render pass '%s'" % render_pass.name)
+					if render_pass.initialize(rd, fb_format):
+						print("CustomizedPipelineV2: Initialized render pass '%s'" % render_pass.name)
+					else:
+						push_warning("CustomizedPipelineV2: Failed to initialize render pass '%s'" % render_pass.name)
+
+## 初始化 RenderScene（包含 LOD 纹理的特殊初始化）
+func _initialize_render_scene(render_scene: RenderScene) -> bool:
+	if not render_scene:
+		return false
+	
+	# 调用 RenderScene 的 initialize 方法（会自动创建 LOD 纹理和 Uniform Sets）
+	if not render_scene.initialize(rd, fb_format):
+		return false
+	
+	# 验证 LOD 纹理是否创建成功
+	var lod_textures = render_scene.get_lod_textures()
+	var valid_lod_count = 0
+	for lod_tex in lod_textures:
+		if lod_tex.is_valid():
+			valid_lod_count += 1
+	
+	if valid_lod_count < lod_textures.size():
+		push_warning("CustomizedPipelineV2: RenderScene '%s' has %d/%d valid LOD textures" % [render_scene.name, valid_lod_count, lod_textures.size()])
+	
+	return true
 
 # ==================== 渲染回调 ====================
 
@@ -206,8 +268,16 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 
 	
 
-	# === 重置共享 bbox 缓冲区（每帧开始时）===
-	_reset_shared_bbox_buffer()
+	# === 重置共享 bbox 缓冲区（仅在有需要 compute 的 RenderPass 时）===
+	var any_needs_compute = false
+	for render_pass in render_pass_queue:
+		if render_pass and is_instance_valid(render_pass) and render_pass.is_initialized:
+			if render_pass.needs_compute():
+				any_needs_compute = true
+				break
+	
+	if any_needs_compute:
+		_reset_shared_bbox_buffer()
 	
 	# === 批量执行渲染队列（每个 Pass 自己管理 Compute Shader）===
 	_execute_render_queue(time, aspect, fov_rad, cam_pos, cam_forward, cam_up, viewport_size)
@@ -248,32 +318,3 @@ func _execute_render_queue(time: float, aspect: float, fov_rad: float,
 		else:
 			render_pass.render_no_clear(screen_buffer, push_constants)
 
-## 构建通用 push constants（兼容旧版本，使用默认 near/far）
-func _build_generic_push_constants(time: float, aspect: float, fov_rad: float,
-								   p_atlas_size: int, p_page_table_size: int, p_block_size: int,
-						   cam_pos: Vector3, cam_forward: Vector3, cam_up: Vector3,
-						   world_pos: Vector3, world_rot: Vector3, world_scl: Vector3,
-					   near_plane: float = 0.1, far_plane: float = 1000.0,
-					   viewport_size: Vector2i = Vector2i(1920, 1080)) -> PackedByteArray:
-	var buffer = PackedByteArray()
-	# packed0: time, aspect, fov, near_plane (16 bytes)
-	buffer.append_array(PackedFloat32Array([time, aspect, fov_rad, near_plane]).to_byte_array())
-	# packed1: atlas_size, page_table_size, block_size, far_plane_bits (16 bytes)
-	# far_plane 需要转换为 uint bits 存储
-	var far_bytes = PackedFloat32Array([far_plane]).to_byte_array()
-	var far_bits = far_bytes.decode_u32(0)
-	buffer.append_array(PackedInt32Array([p_atlas_size, p_page_table_size, p_block_size, far_bits]).to_byte_array())
-	# cam_pos: vec4 (16 bytes) - w = viewport_width
-	buffer.append_array(PackedFloat32Array([cam_pos.x, cam_pos.y, cam_pos.z, float(viewport_size.x)]).to_byte_array())
-	# cam_forward: vec4 (16 bytes) - w = viewport_height
-	buffer.append_array(PackedFloat32Array([cam_forward.x, cam_forward.y, cam_forward.z, float(viewport_size.y)]).to_byte_array())
-	# cam_up: vec4 (16 bytes)
-	buffer.append_array(PackedFloat32Array([cam_up.x, cam_up.y, cam_up.z, 0.0]).to_byte_array())
-	# world_pos: vec4 (16 bytes)
-	buffer.append_array(PackedFloat32Array([world_pos.x, world_pos.y, world_pos.z, 0.0]).to_byte_array())
-	# world_rot: vec4 (16 bytes)
-	buffer.append_array(PackedFloat32Array([world_rot.x, world_rot.y, world_rot.z, 0.0]).to_byte_array())
-	# world_scl: vec4 (16 bytes)
-	buffer.append_array(PackedFloat32Array([world_scl.x, world_scl.y, world_scl.z, 0.0]).to_byte_array())
-	
-	return buffer

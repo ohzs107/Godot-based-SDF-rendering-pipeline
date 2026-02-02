@@ -59,6 +59,10 @@ var sampler: RID
 # Matrix 计算实例
 var matrix: Matrix
 
+# 包围盒顶点缓存（避免每帧 GPU 同步读取）
+var cached_bbox_vertices: PackedVector3Array
+var bbox_vertices_dirty: bool = true
+
 # 常量
 const MAX_DEBUG_BBOXES = 100
 const BBOX_BUFFER_SIZE = 16 + (MAX_DEBUG_BBOXES * 32)
@@ -154,9 +158,23 @@ func _reset_all_rids() -> void:
 
 # ==================== 渲染接口 ====================
 
-## 重置静态 SDF 状态
+## 重置静态 SDF 状态，强制重新计算
 func invalidate_static_sdf() -> void:
 	compute_executed = false
+	bbox_vertices_dirty = true
+
+## 检查是否需要执行 compute shader
+func needs_compute() -> bool:
+	if not has_compute_shader:
+		return false
+	# 静态 SDF 已执行过，不需要再次计算
+	if sdf_is_static and compute_executed:
+		return false
+	return true
+
+## 检查是否为静态已执行状态
+func is_static_computed() -> bool:
+	return sdf_is_static and compute_executed
 
 ## 执行渲染（Compute + Fragment）
 func render(screen_buffer: RID, push_constant_data: PackedByteArray = PackedByteArray()) -> void:
@@ -165,38 +183,44 @@ func render(screen_buffer: RID, push_constant_data: PackedByteArray = PackedByte
 	
 	_update_matrix_buffer()
 	
-	# 生成 push constants（如果未提供）
 	var push_data = push_constant_data
 	if push_data.is_empty():
 		push_data = build_push_constants()
 	
-	# Compute Shader（静态 SDF 只执行一次）
-	if has_compute_shader and not (sdf_is_static and compute_executed):
+	# Compute Shader: 静态 SDF 只执行一次，非静态每帧执行
+	if needs_compute():
 		_dispatch_compute(push_data)
 		compute_executed = true
+		bbox_vertices_dirty = true
 	
-	# 更新包围盒顶点数据
-	_update_bbox_vertices()
+	# 包围盒顶点: 仅在 compute 执行后更新一次（避免每帧 GPU 同步读取）
+	if bbox_vertices_dirty:
+		_update_bbox_vertices()
+		bbox_vertices_dirty = false
 	
 	fragment_compiler.render(screen_buffer, push_data, [clear_color])
 
-## 不清屏的渲染（用于叠加）
+## 不清屏的渲染（用于叠加渲染）
 func render_no_clear(screen_buffer: RID, push_constant_data: PackedByteArray = PackedByteArray()) -> void:
 	if not is_initialized:
 		return
 	
 	_update_matrix_buffer()
 	
-	# 生成 push constants（如果未提供）
 	var push_data = push_constant_data
 	if push_data.is_empty():
 		push_data = build_push_constants()
 	
-	if has_compute_shader:
+	# Compute Shader: 与 render() 共享状态，静态 SDF 只执行一次
+	if needs_compute():
 		_dispatch_compute(push_data)
+		compute_executed = true
+		bbox_vertices_dirty = true
 	
-	# 更新包围盒顶点数据
-	_update_bbox_vertices()
+	# 包围盒顶点: 仅在 compute 执行后更新一次
+	if bbox_vertices_dirty:
+		_update_bbox_vertices()
+		bbox_vertices_dirty = false
 	
 	fragment_compiler.render_no_clear(screen_buffer, push_data)
 
@@ -259,6 +283,10 @@ func _build_fragment_uniforms() -> Array[RDUniform]:
 		uniforms.append(_create_uniform(RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER, 2, [bbox_buffer]))
 		uniforms.append(_create_uniform(RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER, 3, [matrix_buffer]))
 		uniforms.append(_create_uniform(RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 4, [sampler, sparse_index]))
+		# LOD 纹理绑定 (binding 5-8)，基类使用 page_table 作为占位符
+		# 子类可以重写此方法提供实际的 LOD 纹理
+		for i in range(4):
+			uniforms.append(_create_uniform(RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 5 + i, [sampler, page_table]))
 	return uniforms
 
 func _build_compute_uniforms() -> Array[RDUniform]:
@@ -351,27 +379,32 @@ func _dispatch_compute(push_constant_data: PackedByteArray) -> void:
 	compute_compiler.dispatch(push_constant_data)
 
 ## 从 bbox_buffer 读取包围盒数据并更新顶点缓冲区
+## 注意：此函数包含 GPU 同步读取操作，应避免每帧调用
 func _update_bbox_vertices() -> void:
 	if not bbox_buffer.is_valid() or not fragment_compiler:
 		return
 	
-	# 读取包围盒数据
+	# GPU 同步读取（昂贵操作，仅在 compute 执行后调用一次）
 	var bbox_data = rd.buffer_get_data(bbox_buffer, 0, BBOX_BUFFER_SIZE)
 	if bbox_data.size() < 16:
+		cached_bbox_vertices = PackedVector3Array()
+		fragment_compiler.vertex_count = 0
 		return
 	
 	# 使用 BoundingBox 工具类解析数据
 	var bbox_count = BoundingBox.get_bbox_count_from_buffer(bbox_data)
 	if bbox_count == 0:
+		cached_bbox_vertices = PackedVector3Array()
 		fragment_compiler.vertex_count = 0
 		return
 	
 	# 从 GPU 缓冲区获取第一个包围盒
 	var bbox = BoundingBox.from_gpu_buffer(bbox_data, 0)
 	if bbox == null:
+		cached_bbox_vertices = PackedVector3Array()
 		fragment_compiler.vertex_count = 0
 		return
 	
-	# 使用 BoundingBox 生成立方体顶点
-	var vertices = bbox.generate_cube_vertices()
-	fragment_compiler.update_vertex_data(vertices)
+	# 使用 BoundingBox 生成立方体顶点并缓存
+	cached_bbox_vertices = bbox.generate_cube_vertices()
+	fragment_compiler.update_vertex_data(cached_bbox_vertices)

@@ -48,7 +48,7 @@ func _process(delta: float) -> void:
 	_debug_timer += delta
 	if _debug_timer >= 1.0:
 		_debug_timer = 0.0
-		_print_camera_debug_info()
+		#_print_camera_debug_info()
 	
 	# WASD 移动
 	var input_dir = _get_movement_input()

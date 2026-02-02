@@ -3,7 +3,8 @@
 [ext_resource type="Script" uid="uid://dknsrgisuc3fo" path="res://scripts/customized_pipeline_v2.gd" id="1_0xm2m"]
 [ext_resource type="Script" uid="uid://cn3fk85gv7dpi" path="res://scripts/scene_render_queue.gd" id="2_1bvp3"]
 [ext_resource type="Script" uid="uid://lycd2d7vep2f" path="res://scripts/camera_controller.gd" id="2_camera"]
-[ext_resource type="Script" uid="uid://shqirscvgjr3" path="res://scripts/render_pass_template.gd" id="3_h2yge"]
+[ext_resource type="Script" uid="uid://shqirscvgjr3" path="res://scripts/render_pass_template.gd" id="5_7mycd"]
+[ext_resource type="Script" uid="uid://cxguio4nrgbu3" path="res://scripts/render_scene.gd" id="5_lquwl"]
 
 [sub_resource type="CompositorEffect" id="CompositorEffect_1bvp3"]
 resource_local_to_scene = false
@@ -30,13 +31,28 @@ script = ExtResource("2_1bvp3")
 script = ExtResource("2_camera")
 move_speed = 1.0
 
-[node name="Node3" type="Node" parent="." unique_id=157709085]
-script = ExtResource("3_h2yge")
+[node name="Node2" type="Node" parent="." unique_id=2087779815]
+script = ExtResource("5_lquwl")
+fragment_shader_path = "uid://dl6a52bx7yngb"
 compute_shader_path = "uid://cceepu5tmuy24"
-atlas_size = 256
-page_table_size = Vector3i(256, 256, 256)
-clear_color = Color(0.2, 0.2, 0.2, 0)
+atlas_size = 1024
+page_table_size = Vector3i(1024, 256, 1024)
 enable_depth_test = true
 cull_mode = 1
-world_scale = Vector3(10, 10, 10)
+sdf_is_static = true
+
+[node name="Node" type="Node" parent="." unique_id=1239879877]
+script = ExtResource("5_7mycd")
+compute_shader_path = "uid://dr7hlrv14dnji"
+enable_depth_test = true
+cull_mode = 1
+world_position = Vector3(0, 2, 0)
+sdf_is_static = true
+
+[node name="Node3" type="Node" parent="." unique_id=1469353848]
+script = ExtResource("5_7mycd")
+compute_shader_path = "uid://dr7hlrv14dnji"
+enable_depth_test = true
+cull_mode = 1
+world_position = Vector3(1, 0, 0)
 sdf_is_static = true
