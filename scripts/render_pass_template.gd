@@ -36,6 +36,12 @@ extends Node
 
 @export_group("SDF Options")
 @export var sdf_is_static: bool = false
+
+@export_group("LOD Settings")
+## LOD 距离阈值（世界空间距离）
+## x=LOD0, y=LOD1, z=LOD2, w=LOD3
+## 距离 > threshold 时使用对应 LOD 级别
+@export var lod_distances: Vector4 = Vector4(5.0, 10.0, 20.0, 40.0)
 # ==================== 内部变量 ====================
 
 var rd: RenderingDevice
@@ -65,8 +71,8 @@ var bbox_vertices_dirty: bool = true
 
 # 常量
 const MAX_DEBUG_BBOXES = 100
-const BBOX_BUFFER_SIZE = 16 + (MAX_DEBUG_BBOXES * 32)
-const MATRIX_BUFFER_SIZE = 384
+const BBOX_BUFFER_SIZE = 16 + (MAX_DEBUG_BBOXES * 48)  # 48 bytes per bbox: min(16) + max(16) + transform(16)
+const MATRIX_BUFFER_SIZE = 400  # 384 + 16 (lod_distances)
 
 # ==================== 生命周期 ====================
 
@@ -114,7 +120,7 @@ func initialize(p_rd: RenderingDevice, fb_format: int) -> bool:
 	fragment_compiler.enable_depth_test = enable_depth_test
 	fragment_compiler.enable_depth_write = enable_depth_test  # 深度测试通常伴随深度写入
 	fragment_compiler.use_3d_vertices = true  # 使用 3D 包围盒顶点
-	fragment_compiler.max_vertex_count = 36  # 立方体需要 36 个三角形顶点
+	fragment_compiler.max_vertex_count = 216  # 6 个包围盒 × 36 个三角形顶点
 	
 	if not fragment_compiler.initialize(rd, fragment_shader_path, fb_format, _build_fragment_uniforms()):
 		push_error("RenderPassTemplate: Failed to create fragment shader")
@@ -261,6 +267,7 @@ func _sync_matrix_params() -> void:
 	matrix.world_rot = world_rotation
 	matrix.world_scl = world_scale
 	matrix.page_table_size = page_table_size
+	matrix.lod_distances = lod_distances
 
 func _update_matrix_buffer() -> void:
 	if not matrix_buffer.is_valid():
@@ -301,9 +308,15 @@ func _build_compute_uniforms() -> Array[RDUniform]:
 
 func _build_bbox_reset_data() -> PackedByteArray:
 	var data = PackedByteArray()
+	# Header: 包围盒计数器（初始化为0）+ padding
 	data.append_array(PackedInt32Array([0, 0, 0, 0]).to_byte_array())
+	# 每个包围盒 48 字节：min(16) + max(16) + transform(16)
 	for i in range(MAX_DEBUG_BBOXES):
+		# bb_min: (x, y, z, scale.x) 初始化为 page_table_size
 		data.append_array(PackedInt32Array([page_table_size.x, page_table_size.y, page_table_size.z, 0]).to_byte_array())
+		# bb_max: (x, y, z, scale.y) 初始化为 0
+		data.append_array(PackedInt32Array([0, 0, 0, 0]).to_byte_array())
+		# transform: (offset.x, offset.y, offset.z, scale.z) 初始化为 0
 		data.append_array(PackedInt32Array([0, 0, 0, 0]).to_byte_array())
 	return data
 
@@ -398,13 +411,15 @@ func _update_bbox_vertices() -> void:
 		fragment_compiler.vertex_count = 0
 		return
 	
-	# 从 GPU 缓冲区获取第一个包围盒
-	var bbox = BoundingBox.from_gpu_buffer(bbox_data, 0)
-	if bbox == null:
-		cached_bbox_vertices = PackedVector3Array()
+	# 遍历所有包围盒并合并顶点
+	cached_bbox_vertices = PackedVector3Array()
+	for i in range(bbox_count):
+		var bbox = BoundingBox.from_gpu_buffer(bbox_data, i)
+		if bbox != null:
+			cached_bbox_vertices.append_array(bbox.generate_cube_vertices())
+	
+	if cached_bbox_vertices.is_empty():
 		fragment_compiler.vertex_count = 0
 		return
 	
-	# 使用 BoundingBox 生成立方体顶点并缓存
-	cached_bbox_vertices = bbox.generate_cube_vertices()
 	fragment_compiler.update_vertex_data(cached_bbox_vertices)

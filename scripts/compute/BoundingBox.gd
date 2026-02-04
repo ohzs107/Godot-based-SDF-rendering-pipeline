@@ -248,10 +248,14 @@ func is_valid() -> bool:
 ## bbox_data: 从 GPU 读取的包围盒缓冲区数据
 ## index: 包围盒索引（0 为第一个）
 ## 返回: BoundingBox 实例，如果数据无效返回 null
+## 新格式 (48 字节/单元): min(16) + max(16) + transform(16)
 static func from_gpu_buffer(bbox_data: PackedByteArray, index: int = 0) -> BoundingBox:
-	# 缓冲区布局：16 字节头（计数器 + padding）+ 每个包围盒 32 字节（bb_min + bb_max）
+	# 缓冲区布局：16 字节头（计数器 + padding）+ 每个包围盒 48 字节
+	# min: (x, y, z, scale.x)
+	# max: (x, y, z, scale.y)
+	# transform: (offset.x, offset.y, offset.z, scale.z)
 	var header_size = 16
-	var bbox_size = 32
+	var bbox_size = 48
 	var offset = header_size + index * bbox_size
 	
 	if bbox_data.size() < offset + bbox_size:
@@ -259,6 +263,8 @@ static func from_gpu_buffer(bbox_data: PackedByteArray, index: int = 0) -> Bound
 	
 	var bb_min_arr = bbox_data.slice(offset, offset + 16).to_int32_array()
 	var bb_max_arr = bbox_data.slice(offset + 16, offset + 32).to_int32_array()
+	# transform_arr 用于需要时扩展
+	# var transform_arr = bbox_data.slice(offset + 32, offset + 48).to_int32_array()
 	
 	if bb_min_arr.size() < 4 or bb_max_arr.size() < 4:
 		return null

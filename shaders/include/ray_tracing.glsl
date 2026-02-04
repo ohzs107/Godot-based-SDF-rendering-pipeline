@@ -5,12 +5,18 @@
 // 依赖:
 //   - dda.glsl (提供 DDA 遍历函数和辅助函数，已包含 aabb.glsl)
 //   - texture_sampling.glsl (提供 VoxelData 结构体和纹理采样函数)
+//   - bbox.glsl (提供包围盒访问函数)
 //
 // 注意: Godot 不支持嵌套 #include，必须在主 shader 文件中按正确顺序包含:
-//   uniforms.glsl → aabb.glsl → dda.glsl → texture_sampling.glsl → ray_tracing.glsl
+//   uniforms.glsl → bbox.glsl → aabb.glsl → dda.glsl → texture_sampling.glsl → ray_tracing.glsl
 
 // ==================== 常量 ====================
 const float EPSILON = 1e-6;
+
+// 是否使用平滑法线（Dual-Voxel 连续法线）
+// true: 使用 compute_continuous_normal_from_block 计算平滑法线（高质量，较慢）
+// false: 使用三线性插值梯度计算法线（快速，可能有体素边界不连续）
+const bool USE_SMOOTH_NORMAL = false;
 
 // ==================== 结构体 ====================
 struct RayHitResult {
@@ -365,11 +371,21 @@ bool intersect_voxel_sdf(VoxelData data, out float out_t, out vec3 out_normal) {
 
     if (!found) return false;
 
-    // 计算局部空间击中位置
-    vec3 local_hit_pos = data.box_min + o + best_t * d;
+    // 计算体素内归一化击中位置 [0,1]
+    vec3 voxel_hit_pos = clamp(o + best_t * d, vec3(0.0), vec3(1.0));
+    
+    // 计算 page_table 空间击中位置（用于平滑法线）
+    vec3 local_hit_pos = data.box_min + voxel_hit_pos;
     
     // 计算局部空间法线
-    vec3 local_normal = compute_continuous_normal_from_block(data.block_origin, local_hit_pos, data.voxel_coord);
+    vec3 local_normal;
+    if (USE_SMOOTH_NORMAL) {
+        // Dual-Voxel 方法：使用 4×4×4 邻域计算连续法线（高质量）
+        local_normal = compute_continuous_normal_from_block(data.block_origin, local_hit_pos, data.voxel_coord);
+    } else {
+        // 简单梯度法：使用体素内归一化坐标计算梯度（快速）
+        local_normal = normalize(trilinear_gradient(voxel_hit_pos, data.sdf));
+    }
     
     out_normal = local_normal;
     out_t = best_t;
@@ -455,6 +471,96 @@ bool trace_sparse_block(
     return false;
 }
 
+// 带边界限制的细粒度 DDA
+// 限制追踪范围在指定的包围盒边界内
+bool trace_sparse_block_bounded(
+    ivec3 sparse_voxel, 
+    vec3 local_ray_origin, 
+    vec3 local_ray_dir,
+    float total_t_offset,
+    vec3 bbox_min,
+    vec3 bbox_max,
+    inout RayHitResult result
+) {
+    // 使用 FineDDAState 进行细粒度遍历
+    FineDDAState fine_dda;
+    if (!init_fine_dda(sparse_voxel, local_ray_origin, local_ray_dir, fine_dda)) {
+        return false;
+    }
+    
+    // 计算有效的体素范围（限制在包围盒内）
+    ivec3 voxel_min_bound = max(ivec3(floor(bbox_min)), fine_dda.block_min);
+    ivec3 voxel_max_bound = min(ivec3(ceil(bbox_max)), fine_dda.block_max);
+    
+    // 细粒度 DDA 遍历
+    for (int i = 0; i < MAX_FINE_STEPS; i++) {
+        // 边界检查：超出包围盒范围则停止
+        if (any(lessThan(fine_dda.voxel, voxel_min_bound)) || 
+            any(greaterThanEqual(fine_dda.voxel, voxel_max_bound))) {
+            break;
+        }
+        
+        // 检查 page_table 是否有数据
+        uint page_value = texelFetch(page_table, fine_dda.voxel, 0).r;
+        if (page_value != 0u) {
+            vec3 voxel_min = vec3(fine_dda.voxel);
+            vec3 voxel_max = voxel_min + vec3(1.0);
+            float t_enter, t_exit;
+            
+            if (ray_aabb_intersection(fine_dda.block_origin, fine_dda.dir, voxel_min, voxel_max, t_enter, t_exit)) {
+                float t_start = max(t_enter, 0.0);
+                vec3 hit_pos = fine_dda.block_origin + fine_dda.dir * t_start;
+                VoxelData voxel_data = sample_voxel_data(fine_dda.voxel, hit_pos, fine_dda.dir);
+                
+                float sdf_t;
+                vec3 local_normal;
+                if (intersect_voxel_sdf(voxel_data, sdf_t, local_normal)) {
+                    float final_t = fine_dda.block_t_offset + t_start + sdf_t;
+                    
+                    // 计算局部击中位置
+                    vec3 local_hit_pos = local_ray_origin + local_ray_dir * (total_t_offset + final_t);
+                    
+                    // 验证击中点是否在包围盒内（添加小margin）
+                    if (any(lessThan(local_hit_pos, bbox_min - vec3(0.5))) ||
+                        any(greaterThan(local_hit_pos, bbox_max + vec3(0.5)))) {
+                        // 击中点超出包围盒，继续搜索
+                        fine_dda_step(fine_dda);
+                        continue;
+                    }
+                    
+                    result.hit = true;
+                    result.world_pos = transform_position_to_world(local_hit_pos);
+                    
+                    // 纹理坐标
+                    vec3 normalized_coord = local_hit_pos / vec3(u_page_table_size);
+                    result.tex_coord = normalized_coord * 2.0 - 1.0;
+                    
+                    // SDF 值
+                    vec3 voxel_local_hit = local_hit_pos - vec3(fine_dda.voxel);
+                    voxel_local_hit = clamp(voxel_local_hit, vec3(0.0), vec3(1.0));
+                    result.sdf = trilinear_interpolate(voxel_local_hit, voxel_data.sdf);
+                    
+                    // 法向量变换
+                    result.normal = transform_normal_to_world(local_normal);
+                    
+                    // 切向量
+                    vec3 abs_normal = abs(result.normal);
+                    vec3 up_vec = (abs_normal.x < abs_normal.y)
+                        ? ((abs_normal.x < abs_normal.z) ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0))
+                        : ((abs_normal.y < abs_normal.z) ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0));
+                    result.tangent = normalize(cross(result.normal, up_vec));
+                    
+                    return true;
+                }
+            }
+        }
+        
+        // DDA 步进
+        fine_dda_step(fine_dda);
+    }
+    
+    return false;
+}
 
 
 // ==================== 包围盒加速结构 ====================
@@ -477,7 +583,7 @@ bool ray_bounding_box_array_intersection(
     out float out_t_min, 
     out float out_t_max
 ) {
-    uint bbox_count = bounding_box_array.bbox_count;
+    uint bbox_count = bbox_get_count();
     
     // 无包围盒时返回 false，让调用者使用整个 page_table 范围
     if (bbox_count == 0u) {
@@ -490,14 +596,13 @@ bool ray_bounding_box_array_intersection(
     
     // 遍历所有包围盒，找到所有相交包围盒的并集
     // 限制最大检查数量以避免性能问题
-    uint max_bbox = min(bbox_count, 16u);
+    uint max_bbox = bbox_get_valid_count();
     
     for (uint i = 0u; i < max_bbox; i++) {
-        // 每个包围盒占用 2 个 ivec4: [bb_min, bb_max]
-        uint base_idx = i * 2u;
-        
-        vec3 bb_min = vec3(bounding_box_array.bbox_data[base_idx].xyz);
-        vec3 bb_max = vec3(bounding_box_array.bbox_data[base_idx + 1u].xyz);
+        // 使用 bbox 库函数获取包围盒数据
+        vec3 bb_min = bbox_get_min(i);
+        vec3 bb_max = bbox_get_max(i);
+        // transform 数据可通过 bbox_get_offset(i) 和 bbox_get_scale(i) 获取
         
         // 验证包围盒有效性（min < max）
         if (any(greaterThanEqual(bb_min, bb_max))) {
@@ -602,10 +707,11 @@ RayHitResult trace_ray(vec3 ray_origin, vec3 ray_dir) {
     float total_t_offset = 0.0;
     
     if (has_bbox_hit) {
-        // 使用包围盒加速：跳过空白区域，直接从最近的包围盒开始遍历
-        // 同时确保不超出整体边界
-        float effective_t_min = max(bbox_t_min, tMin);
-        float effective_t_max = min(bbox_t_max, tMax);
+        // 使用包围盒加速：但添加安全margin避免跳过边界体素
+        // 包围盒向外扩展1个体素的距离作为安全边界
+        float voxel_margin = 1.5;  // 稍大于1个体素的margin
+        float effective_t_min = max(bbox_t_min - voxel_margin, tMin);
+        float effective_t_max = min(bbox_t_max + voxel_margin, tMax);
         
         if (effective_t_min > effective_t_max) {
             // 包围盒与整体边界不相交，无法命中
@@ -613,15 +719,16 @@ RayHitResult trace_ray(vec3 ray_origin, vec3 ray_dir) {
         }
         
         if (effective_t_min > 0.0) {
-            total_t_offset = effective_t_min + DDA_EPSILON;
+            // 减小epsilon避免精度问题
+            total_t_offset = effective_t_min + DDA_EPSILON * 0.1;
             traversal_origin = local_ray_origin + local_ray_dir * total_t_offset;
-            // 确保遍历起点在有效范围内
-            traversal_origin = snap_to_voxel_boundary(traversal_origin, local_ray_dir, ivec3(u_page_table_size));
+            // 直接clamp到有效范围，不使用snap_to_voxel_boundary避免位置偏移
+            traversal_origin = clamp(traversal_origin, vec3(0.0), vec3(max_dim));
         }
     } else {
         // 无包围盒数据，使用整体边界
         if (tMin > 0.0) {
-            total_t_offset = tMin + DDA_EPSILON;
+            total_t_offset = tMin + DDA_EPSILON * 0.1;
             traversal_origin = local_ray_origin + local_ray_dir * total_t_offset;
         }
     }
@@ -706,21 +813,23 @@ RayHitResult trace_ray_direct(vec3 ray_origin, vec3 ray_dir) {
     float total_t_offset = 0.0;
     
     if (has_bbox_hit) {
-        float effective_t_min = max(bbox_t_min, tMin);
-        float effective_t_max = min(bbox_t_max, tMax);
+        // 添加安全margin避免遗漏边界体素
+        float voxel_margin = 1.5;
+        float effective_t_min = max(bbox_t_min - voxel_margin, tMin);
+        float effective_t_max = min(bbox_t_max + voxel_margin, tMax);
         
         if (effective_t_min > effective_t_max) {
             return result;
         }
         
         if (effective_t_min > 0.0) {
-            total_t_offset = effective_t_min + DDA_EPSILON;
+            total_t_offset = effective_t_min + DDA_EPSILON * 0.1;
             traversal_origin = local_ray_origin + local_ray_dir * total_t_offset;
-            traversal_origin = snap_to_voxel_boundary(traversal_origin, local_ray_dir, ivec3(u_page_table_size));
+            traversal_origin = clamp(traversal_origin, vec3(0.0), vec3(u_page_table_size));
         }
     } else {
         if (tMin > 0.0) {
-            total_t_offset = tMin + DDA_EPSILON;
+            total_t_offset = tMin + DDA_EPSILON * 0.1;
             traversal_origin = local_ray_origin + local_ray_dir * total_t_offset;
         }
     }
@@ -788,6 +897,199 @@ RayHitResult trace_ray_direct(vec3 ray_origin, vec3 ray_dir) {
         
         // DDA 步进
         dda_step(dda);
+    }
+
+    return result;
+}
+
+// ==================== 带边界限制的光线追踪 ====================
+// 限制追踪范围在指定的包围盒边界内
+// 超出边界则判定为未击中
+//
+// 参数:
+//   world_ray_origin: 世界空间射线原点
+//   world_ray_dir: 世界空间射线方向
+//   local_ray_origin: 已变换到局部空间的射线原点
+//   local_ray_dir: 已变换到局部空间的射线方向
+//   bbox_min/bbox_max: page_table 空间中的包围盒边界
+// 返回: RayHitResult 包含击中信息
+RayHitResult trace_ray_bounded(
+    vec3 world_ray_origin, 
+    vec3 world_ray_dir,
+    vec3 local_ray_origin, 
+    vec3 local_ray_dir,
+    vec3 bbox_min,
+    vec3 bbox_max
+) {
+    RayHitResult result;
+    result.hit = false;
+    result.world_pos = vec3(0.0);
+    result.tex_coord = vec3(0.0);
+    result.sdf = 1.0;
+    result.normal = vec3(0.0, 1.0, 0.0);
+    result.tangent = vec3(1.0, 0.0, 0.0);
+
+    // 计算射线与包围盒边界的交点
+    float tMin, tMax;
+    if (!ray_aabb_intersection(local_ray_origin, local_ray_dir, bbox_min, bbox_max, tMin, tMax)) {
+        return result;
+    }
+
+    // 计算遍历起点
+    vec3 traversal_origin = local_ray_origin;
+    float total_t_offset = 0.0;
+    
+    if (tMin > 0.0) {
+        total_t_offset = tMin + DDA_EPSILON * 0.1;
+        traversal_origin = local_ray_origin + local_ray_dir * total_t_offset;
+        traversal_origin = clamp(traversal_origin, bbox_min, bbox_max);
+    }
+    
+    float remaining_dist = tMax - total_t_offset;
+    
+    // 计算 sparse_index 空间中的有效范围
+    ivec3 sparse_min = ivec3(floor(bbox_min / 4.0));
+    ivec3 sparse_max = ivec3(ceil(bbox_max / 4.0));
+    ivec3 sparse_size = ivec3(u_sparse_index_size);
+    sparse_min = max(sparse_min, ivec3(0));
+    sparse_max = min(sparse_max, sparse_size);
+    
+    // ==================== 第一级: Sparse Index DDA ====================
+    SparseDDAState sparse_dda = init_sparse_dda(traversal_origin, local_ray_dir, sparse_size);
+
+    // Sparse DDA 主循环
+    for (int sparse_i = 0; sparse_i < MAX_SPARSE_STEPS; sparse_i++) {
+        // 边界检查：超出包围盒对应的 sparse 范围则停止
+        if (any(lessThan(sparse_dda.voxel, sparse_min)) || 
+            any(greaterThanEqual(sparse_dda.voxel, sparse_max))) {
+            return result;
+        }
+        
+        // 检查 sparse_index 是否有数据
+        uint sparse_value = texelFetch(sparse_index, sparse_dda.voxel, 0).r;
+        
+        if (sparse_value != 0u) {
+            // ==================== 第二级: Page Table DDA ====================
+            if (trace_sparse_block_bounded(sparse_dda.voxel, local_ray_origin, local_ray_dir, 
+                                           total_t_offset, bbox_min, bbox_max, result)) {
+                return result; // 命中表面
+            }
+        }
+        
+        // 获取当前 t 值用于距离检查
+        float sparse_min_t = sparse_dda_get_min_t(sparse_dda);
+        
+        // 距离检查
+        if (sparse_min_t > remaining_dist || sparse_min_t > MAX_DIST) {
+            return result;
+        }
+        
+        // Sparse DDA 步进
+        sparse_dda_step(sparse_dda);
+    }
+
+    return result;
+}
+
+// ==================== 带预变换射线的光线追踪（使用 sparse_index 加速）====================
+// 接受已变换到局部空间的射线，避免重复变换
+// 用于 LOD 系统在所有 LOD 层级都没有命中时，退回到主 page_table
+//
+// 参数:
+//   world_ray_origin: 世界空间射线原点（用于计算最终世界坐标）
+//   world_ray_dir: 世界空间射线方向
+//   local_ray_origin: 已变换到局部空间的射线原点
+//   local_ray_dir: 已变换到局部空间的射线方向
+// 返回: RayHitResult 包含击中信息
+RayHitResult trace_ray_with_local(
+    vec3 world_ray_origin, 
+    vec3 world_ray_dir,
+    vec3 local_ray_origin, 
+    vec3 local_ray_dir
+) {
+    RayHitResult result;
+    result.hit = false;
+    result.world_pos = vec3(0.0);
+    result.tex_coord = vec3(0.0);
+    result.sdf = 1.0;
+    result.normal = vec3(0.0, 1.0, 0.0);
+    result.tangent = vec3(1.0, 0.0, 0.0);
+
+    // 使用最长边作为立方体映射基准
+    float max_dim = float(u_page_table_max_dim);
+    vec3 local_min = vec3(0.0);
+    vec3 local_max = vec3(max_dim);  // 立方体边界
+
+    float tMin, tMax;
+    if (!ray_aabb_intersection(local_ray_origin, local_ray_dir, local_min, local_max, tMin, tMax)) {
+        return result;
+    }
+
+    // ==================== 包围盒加速结构 ====================
+    float bbox_t_min, bbox_t_max;
+    bool has_bbox_hit = ray_bounding_box_array_intersection(
+        local_ray_origin, local_ray_dir, 
+        bbox_t_min, bbox_t_max
+    );
+    
+    vec3 traversal_origin = local_ray_origin;
+    float total_t_offset = 0.0;
+    
+    if (has_bbox_hit) {
+        // 添加安全margin避免遗漏边界体素
+        float voxel_margin = 1.5;
+        float effective_t_min = max(bbox_t_min - voxel_margin, tMin);
+        float effective_t_max = min(bbox_t_max + voxel_margin, tMax);
+        
+        if (effective_t_min > effective_t_max) {
+            return result;
+        }
+        
+        if (effective_t_min > 0.0) {
+            total_t_offset = effective_t_min + DDA_EPSILON * 0.1;
+            traversal_origin = local_ray_origin + local_ray_dir * total_t_offset;
+            traversal_origin = clamp(traversal_origin, vec3(0.0), vec3(max_dim));
+        }
+    } else {
+        if (tMin > 0.0) {
+            total_t_offset = tMin + DDA_EPSILON * 0.1;
+            traversal_origin = local_ray_origin + local_ray_dir * total_t_offset;
+        }
+    }
+    
+    float remaining_dist = tMax - total_t_offset;
+    
+    // ==================== 第一级: Sparse Index DDA ====================
+    ivec3 sparse_size = ivec3(u_sparse_index_size);
+    SparseDDAState sparse_dda = init_sparse_dda(traversal_origin, local_ray_dir, sparse_size);
+
+    // Sparse DDA 主循环
+    for (int sparse_i = 0; sparse_i < MAX_SPARSE_STEPS; sparse_i++) {
+        // 边界检查
+        if (!sparse_dda_in_bounds(sparse_dda)) {
+            return result;
+        }
+        
+        // 检查 sparse_index 是否有数据
+        uint sparse_value = texelFetch(sparse_index, sparse_dda.voxel, 0).r;
+        
+        if (sparse_value != 0u) {
+            // ==================== 第二级: Page Table DDA ====================
+            if (trace_sparse_block(sparse_dda.voxel, local_ray_origin, local_ray_dir, total_t_offset, result)) {
+                return result; // 命中表面
+            }
+        }
+        
+        // 获取当前 t 值用于距离检查
+        float sparse_min_t = sparse_dda_get_min_t(sparse_dda);
+        
+        // 距离检查
+        if (sparse_min_t > remaining_dist || sparse_min_t > MAX_DIST) {
+            return result;
+        }
+        
+        // Sparse DDA 步进
+        sparse_dda_step(sparse_dda);
     }
 
     return result;

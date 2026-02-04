@@ -17,7 +17,7 @@ var fb_format: int = -1
 # 共享的包围盒缓冲区（所有 RenderPass 共用）
 var shared_bbox_buffer: RID
 const MAX_DEBUG_BBOXES = 100
-const BBOX_BUFFER_SIZE = 16 + (MAX_DEBUG_BBOXES * 32)
+const BBOX_BUFFER_SIZE = 16 + (MAX_DEBUG_BBOXES * 48)  # 48 bytes per bbox: min(16) + max(16) + transform(16)
 
 # ==================== 全局渲染队列管理 ====================
 
@@ -94,11 +94,13 @@ func _build_bbox_reset_data() -> PackedByteArray:
 	var data = PackedByteArray()
 	# 第一个包围盒：包围盒计数器（初始化为0）+ padding
 	data.append_array(PackedInt32Array([0, 0, 0, 0]).to_byte_array())
-	# 为每个可能的包围盒预留空间（bb_min + bb_max = 8个int32）
+	# 为每个可能的包围盒预留空间（bb_min + bb_max + transform = 12个int32 = 48字节）
 	for i in range(MAX_DEBUG_BBOXES):
-		# bb_min: 初始化为最大值（使用固定值64）
+		# bb_min: (x, y, z, scale.x) 初始化为最大值
 		data.append_array(PackedInt32Array([64, 64, 64, 0]).to_byte_array())
-		# bb_max: 初始化为最小值
+		# bb_max: (x, y, z, scale.y) 初始化为最小值
+		data.append_array(PackedInt32Array([0, 0, 0, 0]).to_byte_array())
+		# transform: (offset.x, offset.y, offset.z, scale.z) 初始化为 0
 		data.append_array(PackedInt32Array([0, 0, 0, 0]).to_byte_array())
 	return data
 
@@ -317,4 +319,3 @@ func _execute_render_queue(time: float, aspect: float, fov_rad: float,
 			is_first_pass = false
 		else:
 			render_pass.render_no_clear(screen_buffer, push_constants)
-

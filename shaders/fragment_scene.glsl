@@ -1,4 +1,4 @@
-//   Cache bust: 2024-06-10 - force recompile
+//  Cache bust: 2024-06-10 - force recompile
 #[vertex] 
 #version 450
   
@@ -63,6 +63,7 @@ layout(location = 0) out vec4 outColor;
 #include "include/matrix_buffer.glsl"
 #include "include/transform.glsl"
 #include "include/aabb.glsl"
+#include "include/bbox.glsl"
 #include "include/dda.glsl"
 #include "include/texture_sampling.glsl"
 #include "include/ray_tracing.glsl"
@@ -79,7 +80,7 @@ layout(location = 0) out vec4 outColor;
 // 创建固定位置的点光源
 PointLight create_fixed_light() {
     PointLight light;
-    light.position = vec3(1.3, 1.3, 1.3);   // 固定世界坐标
+    light.position = vec3(0.5, 0.5, 0.5);   // 固定世界坐标
     light.color = vec3(1.0, 1.0, 1.0);      // 白色光源
     light.intensity = 10.0;                 // 光强
     light.radius = 20.0;                     // 影响范围
@@ -122,6 +123,22 @@ void main() {
     
     // 默认透明背景
     outColor = vec4(0.0, 0.0, 0.0, 0.0);
+
+    float wireframe_hit = debug_wireframe_cube_transformed(fragRayOrigin, rd, 0.2);
+    if (wireframe_hit > 0.5) {
+        outColor = vec4(0.0, 1.0, 0.0, 1.0);  // 绿色线框
+    }
+    
+    // 渲染 BoundingBox 队列（橙色线框）
+    // 使用 debug_wireframe_bbox_world 渲染世界空间包围盒（应用了 clip box local transform）
+    uint bbox_count = bbox_get_valid_count();
+    for (uint i = 0u; i < min(bbox_count, 10u); i++) {
+        // 渲染世界空间包围盒（应用 clip box local 的 offset 和 scale 变换）
+        float bbox_hit = debug_wireframe_bbox_world(i, fragRayOrigin, rd, 0.02);
+        if (bbox_hit > 0.5) {
+           outColor = vec4(1.0, 0.5, 0.0, 1.0);  // 橙色包围盒线框
+        }
+    }
     
     // 渲染 SDF 击中
     if (hit.hit) {

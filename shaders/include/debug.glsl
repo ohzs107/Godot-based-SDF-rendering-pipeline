@@ -5,11 +5,21 @@
 // 所有射线求交使用解析法，无循环迭代
 // 世界变换参数直接从 uniforms.glsl 获取
 //
+// 依赖:
+//   - uniforms.glsl (提供世界变换参数)
+//   - transform.glsl (提供坐标变换函数)
+//   - bbox.glsl (提供包围盒访问函数，用于 debug_wireframe_bbox_* 系列)
+//   - aabb.glsl (提供射线-AABB求交)
+//
 // 函数索引：
 // - debug_wireframe_cube(): 立方体线框渲染（局部空间）
 // - debug_wireframe_cube_colored(): 带颜色的立方体线框
 // - debug_wireframe_cube_transformed(ro, rd, thickness): 带世界变换的立方体线框
 // - debug_wireframe_cube_transformed_colored(ro, rd, thickness, color): 带颜色的立方体线框
+// - debug_wireframe_aabb(): AABB 线框渲染（局部空间）
+// - debug_wireframe_aabb_transformed(): 带世界变换的 AABB 线框
+// - debug_wireframe_bbox_world(bbox_index, ro, rd, thickness): 渲染世界空间包围盒（应用 clip box local transform）
+// - debug_wireframe_bbox_local(bbox_index, ro, rd, thickness): 渲染原始包围盒（page_table 局部空间）
 // - debug_page_table_grid_transformed(ro, rd, thickness): 显示 page_table 网格
 // - debug_page_table_grid_transformed_colored(ro, rd, thickness, color): 带颜色的网格
 
@@ -314,6 +324,55 @@ float debug_wireframe_aabb_transformed(vec3 box_min, vec3 box_max, vec3 ray_orig
 // 带颜色的世界变换 AABB 线框渲染
 vec4 debug_wireframe_aabb_transformed_colored(vec3 box_min, vec3 box_max, vec3 ray_origin, vec3 ray_dir, float thickness, vec3 color) {
     float hit = debug_wireframe_aabb_transformed(box_min, box_max, ray_origin, ray_dir, thickness);
+    return vec4(color, hit);
+}
+
+// ==================== BBox Buffer 渲染（带 transform）====================
+// 这些函数使用 bbox.glsl 中的访问函数，考虑完整的 (min, max, transform) 结构
+
+// 渲染指定索引的包围盒（应用 clip box local transform 后在世界空间渲染）
+// bbox_index: 包围盒索引
+// ray_origin, ray_dir: 世界空间射线
+// thickness: 线框粗细（世界空间）
+// 返回: 1.0 = 击中线框, 0.0 = 未击中
+float debug_wireframe_bbox_world(uint bbox_index, vec3 ray_origin, vec3 ray_dir, float thickness) {
+    // 获取包围盒在世界空间中的边界（已应用 clip box local transform + 世界变换）
+    vec3 world_min, world_max;
+    bbox_get_world_bounds(bbox_index, world_min, world_max);
+    
+    // 验证包围盒有效性
+    if (any(greaterThanEqual(world_min, world_max))) {
+        return 0.0;
+    }
+    
+    // 直接在世界空间渲染（不需要额外变换，因为 bbox_get_world_bounds 已经处理了）
+    return debug_wireframe_aabb(world_min, world_max, ray_origin, ray_dir, thickness);
+}
+
+// 带颜色的世界空间包围盒渲染
+vec4 debug_wireframe_bbox_world_colored(uint bbox_index, vec3 ray_origin, vec3 ray_dir, float thickness, vec3 color) {
+    float hit = debug_wireframe_bbox_world(bbox_index, ray_origin, ray_dir, thickness);
+    return vec4(color, hit);
+}
+
+// 渲染指定索引的包围盒（仅在 page_table 局部空间，不应用 clip box local transform）
+// 用于调试原始的 compute shader 生成的包围盒
+float debug_wireframe_bbox_local(uint bbox_index, vec3 ray_origin, vec3 ray_dir, float thickness) {
+    vec3 bb_min = bbox_get_min(bbox_index);
+    vec3 bb_max = bbox_get_max(bbox_index);
+    
+    // 验证包围盒有效性
+    if (any(greaterThanEqual(bb_min, bb_max))) {
+        return 0.0;
+    }
+    
+    // 使用标准的 page_table 局部空间变换
+    return debug_wireframe_aabb_transformed(bb_min, bb_max, ray_origin, ray_dir, thickness);
+}
+
+// 带颜色的局部空间包围盒渲染
+vec4 debug_wireframe_bbox_local_colored(uint bbox_index, vec3 ray_origin, vec3 ray_dir, float thickness, vec3 color) {
+    float hit = debug_wireframe_bbox_local(bbox_index, ray_origin, ray_dir, thickness);
     return vec4(color, hit);
 }
 

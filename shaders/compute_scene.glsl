@@ -1,14 +1,17 @@
 // ==== 函数索引与说明 ====
 
 // SDF 基础库
-// float sdf_torus(vec3 pos, vec3 center, vec2 radii)           // 圆环 SDF
+// float sdf_unit_sphere(vec3 pos)                              // 单位球 SDF
+// vec3 transform_to_local(vec3 world_pos, mat4 model_matrix)   // 世界空间到局部空间变换
+// float get_scale_factor(mat4 model_matrix)                    // 获取矩阵缩放因子
 
 // 场景定义
-// float scene_sdf(vec3 pos)                                    // 当前场景 SDF 组合
+// float scene_sdf(vec3 pos)                                    // 当前场景 SDF 组合（遍历所有剪裁盒纹理矩阵）
 
 // 包围盒相关
-// void bbox_init_counter(uint initial_count)                   // 初始化包围盒计数器
-// void bbox_atomic_expand(ivec3 voxel_coord, int margin)       // 原子扩展包围盒边界
+// vec3 get_sphere_center(mat4 model_matrix)                    // 从矩阵提取球心位置
+// float get_sphere_radius(mat4 model_matrix)                   // 从矩阵提取球体半径
+// void bbox_init_from_matrices()                               // 根据剪裁盒纹理矩阵初始化球体包围盒
 
 // Page Table 检测与分配
 // bool pt_detect_surface()                                     // 检测体素是否包含表面
@@ -23,7 +26,6 @@
 
 #[compute]
 #version 450
-
 // 线程组大小为 4x4x4 (每个线程组处理一个 block 的 64 个顶点)
 layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
 
@@ -51,7 +53,15 @@ layout(set = 0, binding = 3, std430) buffer BoundingBoxArray {
 // 值 > 0 表示该区域内存在活跃的 page_table 条目
 layout(set = 0, binding = 4, r32ui) uniform uimage3D sparse_index;
 
-// ==================== Push Constants ====================
+// 剪裁盒纹理矩阵队列 - 物体在3D纹理中的剪裁盒变换
+// 结构: [matrix_count, padding[3], mat4_0, mat4_1, ...]
+layout(set = 0, binding = 5, std430) readonly buffer ClipTexMatrixArray {
+    uint matrix_count;        // 矩阵数量
+    uint padding[3];          // 对齐到16字节
+    mat4 matrices[];          // 动态数组：剪裁盒纹理矩阵队列
+} clip_tex_matrices;
+
+// ==================== Push Constants ======================================
 // 与 uniforms.glsl 保持一致的完整结构（128 bytes）
 //   packed0: time, aspect, fov, far_plane (16 bytes)
 //   packed1: atlas_size, page_table_size.x, page_table_size.y, page_table_size.z (16 bytes)
@@ -111,59 +121,133 @@ shared float corner_sdf[64];
 
 // ==================== SDF 基础函数库 ====================
 
-// SDF: 圆环 (torus)
-float sdf_torus(vec3 pos, vec3 center, vec2 radii) {
-    vec3 p = pos - center;
-    vec2 q = vec2(length(p.xz) - radii.x, p.y);
-    return length(q) - radii.y;
+// SDF: 球体（单位球，半径1）
+float sdf_unit_sphere(vec3 pos) {
+    return length(pos) - 1.0;
+}
+
+// 应用 model 矩阵的逆变换，将世界空间坐标变换到物体局部空间
+vec3 transform_to_local(vec3 world_pos, mat4 model_matrix) {
+    // model_matrix 包含 TRS 变换，其逆变换为 S^-1 * R^-1 * T^-1
+    // 对于均匀缩放，可以简化计算
+    mat4 inv_model = inverse(model_matrix);
+    return (inv_model * vec4(world_pos, 1.0)).xyz;
+}
+
+// 获取 model 矩阵的缩放因子（用于 SDF 距离校正）
+float get_scale_factor(mat4 model_matrix) {
+    // 提取缩放：取矩阵列向量的长度的最小值（保守估计）
+    float sx = length(model_matrix[0].xyz);
+    float sy = length(model_matrix[1].xyz);
+    float sz = length(model_matrix[2].xyz);
+    return min(min(sx, sy), sz);
 }
 
 // ==================== 场景 SDF 定义 ====================
-// 在此定义当前场景的 SDF（可自由组合上述基础函数）
-// 使用 page_table_size 的最长边映射为立方体进行采样
-// 注意：pos 参数已经是原始 page_table 空间坐标（被 lod_divisor 缩放过）
+// 遍历所有 model 矩阵，计算每个物体的 SDF 并取并集
+// pos: page_table 空间坐标（已被 lod_divisor 缩放）
 float scene_sdf(vec3 pos) {
-    // 获取原始 page_table 尺寸（当前尺寸 * lod_divisor）
+    // 获取原始 page_table 尺寸
     float lod_div = max(1.0, u_lod_divisor);
     vec3 size = vec3(u_page_table_size) * lod_div;
-    
-    // 使用最长边作为立方体边长，将非立方体映射到立方体空间
     float max_dim = max(max(size.x, size.y), size.z);
     
-    // 将 pos 从 page_table 空间 [0, size] 映射到立方体空间 [0, max_dim]
-    // 保持各轴比例一致，以最长边为基准
-    vec3 cube_pos = pos;  // 坐标不变，SDF 在立方体空间中定义
+    // 将 pos 归一化到 [0, 1] 范围，然后映射到世界空间
+    vec3 normalized_pos = pos / size;
     
-    // 圆环在立方体空间的中心和大小
-    vec3 center = size * 0.5;  // 场景中心
-    vec2 scaled_radii = vec2(1.0, 0.3) * max_dim * 0.25;  // 以最长边为基准缩放
+    // 初始化 SDF 为最大值（表示空）
+    float min_dist = 1e10;
     
-    return sdf_torus(cube_pos, center, scaled_radii);
+    // 遍历所有剪裁盒纹理矩阵
+    uint count = min(clip_tex_matrices.matrix_count, 16u);  // 限制最大数量
+    for (uint i = 0u; i < count; i++) {
+        mat4 model = clip_tex_matrices.matrices[i];
+        
+        // 将 page_table 空间坐标变换到物体局部空间
+        vec3 local_pos = transform_to_local(normalized_pos, model);
+        
+        // 计算单位球的 SDF
+        float local_sdf = sdf_unit_sphere(local_pos);
+        
+        // 根据缩放因子校正距离
+        float scale = get_scale_factor(model);
+        float world_sdf = local_sdf * scale;
+        
+        // 取并集（最小距离）
+        min_dist = min(min_dist, world_sdf);
+    }
+    
+    // 如果没有任何矩阵，返回一个默认的大距离值
+    if (count == 0u) {
+        min_dist = 1e10;
+    }
+    
+    // 将结果缩放回 page_table 空间单位
+    return min_dist * max_dim;
 }
 
 // ==================== 包围盒函数 ====================
 
-// 初始化包围盒计数器（仅第一个 workgroup 执行）
-void bbox_init_counter(uint initial_count) {
-    if (all(equal(gl_WorkGroupID, uvec3(0)))) {
-        bounding_box_array.bbox_count = initial_count;
-        // 初始化 bbox_data 数组的初始值
-        // bbox_data[0] = min (初始值设为 page_table_size，atomicMin会更新为实际最小值)
-        // bbox_data[1] = max (初始值设为 0，atomicMax会更新为实际最大值)
-        ivec3 page_size = ivec3(u_page_table_size);
-        bounding_box_array.bbox_data[0] = ivec4(page_size, 0);
-        bounding_box_array.bbox_data[1] = ivec4(0, 0, 0, 0);
-    }
+// 从 model 矩阵提取球心位置（归一化空间 [0,1]）
+vec3 get_sphere_center(mat4 model_matrix) {
+    // model 矩阵的第4列是平移部分
+    return model_matrix[3].xyz;
 }
 
-// 使用原子操作扩展全局包围盒
-void bbox_atomic_expand(ivec3 voxel_coord, int margin) {
-    atomicMin(bounding_box_array.bbox_data[0].x, voxel_coord.x - margin);
-    atomicMin(bounding_box_array.bbox_data[0].y, voxel_coord.y - margin);
-    atomicMin(bounding_box_array.bbox_data[0].z, voxel_coord.z - margin);
-    atomicMax(bounding_box_array.bbox_data[1].x, voxel_coord.x + margin + 1);
-    atomicMax(bounding_box_array.bbox_data[1].y, voxel_coord.y + margin + 1);
-    atomicMax(bounding_box_array.bbox_data[1].z, voxel_coord.z + margin + 1);
+// 从 model 矩阵提取球体半径（取最大缩放因子，因为是单位球）
+float get_sphere_radius(mat4 model_matrix) {
+    float sx = length(model_matrix[0].xyz);
+    float sy = length(model_matrix[1].xyz);
+    float sz = length(model_matrix[2].xyz);
+    return max(max(sx, sy), sz);
+}
+
+// 根据剪裁盒纹理矩阵初始化球体包围盒
+// （仅第一个 workgroup 执行）
+// 注意：剪裁盒局部变换已移至 CPU 端在顶点传入 fragment shader 前应用
+void bbox_init_from_matrices() {
+    if (all(equal(gl_WorkGroupID, uvec3(0)))) {
+        uint count = min(clip_tex_matrices.matrix_count, 16u);
+        bounding_box_array.bbox_count = count;
+        
+        vec3 pt_size = vec3(u_page_table_size);
+        
+        for (uint i = 0u; i < count; i++) {
+            mat4 model = clip_tex_matrices.matrices[i];
+            
+            // 获取球心和半径（归一化空间）
+            vec3 center = get_sphere_center(model);
+            float radius = get_sphere_radius(model);
+            
+            // 计算包围盒（归一化空间）
+            vec3 bbox_min_normalized = center - vec3(radius);
+            vec3 bbox_max_normalized = center + vec3(radius);
+            
+            // 转换到 page_table 空间并 clamp 到有效范围
+            ivec3 bbox_min = ivec3(floor(bbox_min_normalized * pt_size));
+            ivec3 bbox_max = ivec3(ceil(bbox_max_normalized * pt_size));
+            
+            // Clamp 到 page_table 边界
+            bbox_min = max(bbox_min, ivec3(0));
+            bbox_max = min(bbox_max, ivec3(pt_size));
+            
+            // 写入包围盒数据（每个包围盒占用 3 个 ivec4）
+            // min: (x, y, z, scale.x), max: (x, y, z, scale.y), transform: (offset.xyz, scale.z)
+            // 注意：compute shader 仅写入原始 bbox，变换数据由 CPU 端填写
+            uint base_idx = i * 3u;
+            bounding_box_array.bbox_data[base_idx] = ivec4(bbox_min, 0);
+            bounding_box_array.bbox_data[base_idx + 1u] = ivec4(bbox_max, 0);
+            bounding_box_array.bbox_data[base_idx + 2u] = ivec4(0, 0, 0, 0);  // transform 由 CPU 填写
+        }
+        
+        // 如果没有矩阵，创建一个空的默认包围盒
+        if (count == 0u) {
+            bounding_box_array.bbox_count = 1u;
+            bounding_box_array.bbox_data[0] = ivec4(0, 0, 0, 0);
+            bounding_box_array.bbox_data[1] = ivec4(0, 0, 0, 0);
+            bounding_box_array.bbox_data[2] = ivec4(0, 0, 0, 0);  // transform
+        }
+    }
 }
 
 // ==================== Page Table 检测函数 ====================
@@ -276,7 +360,7 @@ void main() {
         block_ptr = 0;
         block_has_surface = false;
         if (is_main_dispatch) {
-            bbox_init_counter(1);
+            bbox_init_from_matrices();
         }
     }
     barrier();
@@ -293,10 +377,6 @@ void main() {
         block_has_surface = pt_detect_surface();
         if (block_has_surface) {
             block_ptr = pt_allocate_block(voxel_coord);
-            // 仅主 dispatch 时更新包围盒（LOD 的包围盒与主 page_table 相同）
-            if (is_main_dispatch) {
-                bbox_atomic_expand(voxel_coord, 1);
-            }
             // 更新稀疏索引纹理
             sparse_index_update(voxel_coord, block_ptr);
         }

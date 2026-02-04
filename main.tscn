@@ -6,7 +6,7 @@
 [ext_resource type="Script" uid="uid://shqirscvgjr3" path="res://scripts/render_pass_template.gd" id="5_7mycd"]
 [ext_resource type="Script" uid="uid://cxguio4nrgbu3" path="res://scripts/render_scene.gd" id="5_lquwl"]
 
-[sub_resource type="CompositorEffect" id="CompositorEffect_1bvp3"]
+[sub_resource type="CompositorEffect" id="CompositorEffect_lquwl"]
 resource_local_to_scene = false
 resource_name = ""
 enabled = true
@@ -17,7 +17,9 @@ script = ExtResource("1_0xm2m")
 metadata/_custom_type_script = "uid://dknsrgisuc3fo"
 
 [sub_resource type="Compositor" id="Compositor_7dm0k"]
-compositor_effects = Array[CompositorEffect]([SubResource("CompositorEffect_1bvp3")])
+compositor_effects = Array[CompositorEffect]([SubResource("CompositorEffect_lquwl")])
+
+[sub_resource type="SphereMesh" id="SphereMesh_lquwl"]
 
 [node name="Node3D" type="Node3D" unique_id=1616096227]
 
@@ -33,26 +35,28 @@ move_speed = 1.0
 
 [node name="Node2" type="Node" parent="." unique_id=2087779815]
 script = ExtResource("5_lquwl")
+clip_local_0_position = Vector3(20, 0, 0)
+clip_local_0_scale = Vector3(1, 1, 1)
+clip_local_1_position = Vector3(17.19, 0, 0)
+clip_local_1_scale = Vector3(1, 1, 1)
 fragment_shader_path = "uid://dl6a52bx7yngb"
 compute_shader_path = "uid://cceepu5tmuy24"
 atlas_size = 1024
-page_table_size = Vector3i(1024, 256, 1024)
+page_table_size = Vector3i(128, 128, 128)
+clear_color = Color(0.2, 0.2, 0.2, 0)
 enable_depth_test = true
 cull_mode = 1
 sdf_is_static = true
 
-[node name="Node" type="Node" parent="." unique_id=1239879877]
+[node name="Node" type="Node" parent="." unique_id=1248559126]
 script = ExtResource("5_7mycd")
 compute_shader_path = "uid://dr7hlrv14dnji"
+clear_color = Color(0.16470589, 0.16470589, 0.16470589, 0)
 enable_depth_test = true
 cull_mode = 1
-world_position = Vector3(0, 2, 0)
+world_position = Vector3(0, 1, 0)
 sdf_is_static = true
 
-[node name="Node3" type="Node" parent="." unique_id=1469353848]
-script = ExtResource("5_7mycd")
-compute_shader_path = "uid://dr7hlrv14dnji"
-enable_depth_test = true
-cull_mode = 1
-world_position = Vector3(1, 0, 0)
-sdf_is_static = true
+[node name="MeshInstance3D" type="MeshInstance3D" parent="." unique_id=1029070510]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.0654733, 0, 0)
+mesh = SubResource("SphereMesh_lquwl")

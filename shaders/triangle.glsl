@@ -1,4 +1,4 @@
-//  Cache bust: 2024-06-10 - force recompile
+//   Cache bust: 2024-06-10 - force recompile
 #[vertex] 
 #version 450
   
@@ -63,6 +63,7 @@ layout(location = 0) out vec4 outColor;
 #include "include/matrix_buffer.glsl"
 #include "include/transform.glsl"
 #include "include/aabb.glsl"
+#include "include/bbox.glsl"
 #include "include/dda.glsl"
 #include "include/texture_sampling.glsl"
 #include "include/ray_tracing.glsl"
@@ -116,9 +117,8 @@ void main() {
     
     RayHitResult hit = trace_ray(fragRayOrigin, rd);
     
-   
-    /* outColor = vec4(vec2(fragUV),0.0, 1.0) ; */
-    outColor = vec4(0.0, 0.0, 0.0, 0.0) ;
+    // 默认输出黑色背景
+    outColor = vec4(0.0, 0.0, 0.0, 0.0);
 
     
     float closest_t = 1e10;
@@ -165,7 +165,10 @@ void main() {
             // Gamma 校正
             final_color = pow(final_color, vec3(1.0/2.2));
             
-             outColor =  vec4(final_color, 1.0);
+            // 将 SDF 渲染结果与屏幕内容混合
+            // 当 SDF 命中时，完全使用 SDF 颜色（alpha=1.0）
+            // 否则保留屏幕内容
+            outColor = vec4(final_color, 1.0);
         }
     } 
     
@@ -176,13 +179,11 @@ void main() {
     }
     
     // 渲染 BoundingBox 队列（橙色线框）
-    uint bbox_count = bounding_box_array.bbox_count;
+    // 使用 bbox.glsl 库函数
+    uint bbox_count = bbox_get_valid_count();
     for (uint i = 0u; i < min(bbox_count, 10u); i++) {
-        // 每个包围盒占用2个ivec4：[bb_min, bb_max]
-        uint base_idx = i * 2u;
-        
-        vec3 bb_min = vec3(bounding_box_array.bbox_data[base_idx].xyz);
-        vec3 bb_max = vec3(bounding_box_array.bbox_data[base_idx + 1u].xyz);
+        vec3 bb_min = bbox_get_min(i);
+        vec3 bb_max = bbox_get_max(i);
         
         // 使用带世界变换的 AABB 线框渲染（坐标为 page_table 局部空间）
         float bbox_hit = debug_wireframe_aabb_transformed(bb_min, bb_max, fragRayOrigin, rd, 0.2);

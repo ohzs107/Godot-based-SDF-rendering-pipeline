@@ -8,6 +8,10 @@
 //   packed1: atlas_size, page_table_size.x, page_table_size.y, page_table_size.z (16 bytes)
 //   Camera: pos(xyz,viewport_width), forward(xyz,viewport_height), up(xyz,pad) (48 bytes)
 //   WorldTransform: pos(xyz,pad), rot(xyz,pad), scl(xyz,pad) (48 bytes)
+//
+// Matrix Buffer 结构（400 bytes）:
+//   ... 原有矩阵数据 (384 bytes) ...
+//   lod_distances: LOD距离阈值 x=LOD0, y=LOD1, z=LOD2, w=LOD3 (16 bytes)
 
 // ==================== 结构体定义 ====================
 
@@ -33,17 +37,17 @@ layout(set = 0, binding = 1) uniform usampler3D page_table;
 layout(set = 0, binding = 4) uniform usampler3D sparse_index;
 
 // ==================== LOD Page Tables ====================
-// 4 级 LOD page table 纹理，大小分别为 page_table_size 的 1/4, 1/16, 1/64, 1/128
+// 4 级 LOD page table 纹理，大小分别为 page_table_size 的 1/2, 1/4, 1/8, 1/16
 // 共享同一个 data_atlas
-layout(set = 0, binding = 5) uniform usampler3D lod_page_table_0;  // 1/4
-layout(set = 0, binding = 6) uniform usampler3D lod_page_table_1;  // 1/16
-layout(set = 0, binding = 7) uniform usampler3D lod_page_table_2;  // 1/64
-layout(set = 0, binding = 8) uniform usampler3D lod_page_table_3;  // 1/128
+layout(set = 0, binding = 5) uniform usampler3D lod_page_table_0;  // 1/2
+layout(set = 0, binding = 6) uniform usampler3D lod_page_table_1;  // 1/4
+layout(set = 0, binding = 7) uniform usampler3D lod_page_table_2;  // 1/8
+layout(set = 0, binding = 8) uniform usampler3D lod_page_table_3;  // 1/16
 
 // ==================== Push Constants ====================
 
 layout(push_constant) uniform PushConstants {
-    vec4 packed0;     // time, aspect, fov, near_plane
+    vec4 packed0;     // time, aspect, fov, far_plane
     uvec4 packed1;    // atlas_size, page_table_size.x, page_table_size.y, page_table_size.z
 
     Camera camera;
@@ -59,7 +63,7 @@ layout(set = 0, binding = 2, std430) readonly buffer BoundingBoxArray {
 } bounding_box_array;
 
 // ==================== Matrix Buffer ====================
-// 对应 Matrix.gd 中的 build_matrix_buffer() 布局（384 bytes）
+// 对应 Matrix.gd 中的 build_matrix_buffer() 布局（400 bytes）
 // std430 布局，列主序存储
 layout(set = 0, binding = 3, std430) readonly buffer MatrixBuffer {
     // camera_to_world_rot (mat3 as 3x vec4, 48 bytes)
@@ -99,6 +103,9 @@ layout(set = 0, binding = 3, std430) readonly buffer MatrixBuffer {
     vec4 perspective_proj_col1;      // 列 1
     vec4 perspective_proj_col2;      // 列 2
     vec4 perspective_proj_col3;      // 列 3
+    
+    // lod_distances (vec4, 16 bytes) - LOD 距离阈值，运行时可调
+    vec4 lod_distances;
 } matrix_buffer;
 
 // ==================== 便捷宏定义 ====================
@@ -136,3 +143,10 @@ layout(set = 0, binding = 3, std430) readonly buffer MatrixBuffer {
 #define u_world_pos params.world.pos.xyz   // 世界空间位置
 #define u_world_rot params.world.rot.xyz   // 世界空间旋转（欧拉角，弧度）
 #define u_world_scl params.world.scl.xyz   // 世界空间缩放
+
+// LOD 距离阈值（从 matrix_buffer 读取，运行时可调）
+#define u_lod_distance_0 matrix_buffer.lod_distances.x  // LOD 0 距离阈值
+#define u_lod_distance_1 matrix_buffer.lod_distances.y  // LOD 1 距离阈值
+#define u_lod_distance_2 matrix_buffer.lod_distances.z  // LOD 2 距离阈值
+#define u_lod_distance_3 matrix_buffer.lod_distances.w  // LOD 3 距离阈值
+#define u_lod_distances matrix_buffer.lod_distances     // vec4 形式的 LOD 距离阈值

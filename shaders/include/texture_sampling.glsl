@@ -17,6 +17,38 @@ struct VoxelData {
     ivec3 voxel_coord;
 };
 
+// ==================== 工具函数 ====================
+
+// 从 block_ptr 计算 atlas 中的 block 起始坐标
+// block_ptr: page_table 中的值（0 = 空，>0 = 有效）
+// 返回: block 在 atlas 中的起始坐标（若无效则返回 ivec3(-1)）
+ivec3 block_ptr_to_origin(uint block_ptr) {
+    if (block_ptr == 0u) return ivec3(-1);
+    int phys = int(block_ptr) - 1;
+    int blocks_per_axis = int(u_atlas_size) / int(u_block_size);
+    int blocks_per_slice = blocks_per_axis * blocks_per_axis;
+    return ivec3(
+        phys % blocks_per_axis,
+        (phys / blocks_per_axis) % blocks_per_axis,
+        phys / blocks_per_slice
+    ) * int(u_block_size);
+}
+
+// 8个角点偏移（用于 SDF 采样）
+const ivec3 CORNER_OFFSETS[8] = ivec3[8](
+    ivec3(0,0,0), ivec3(1,0,0), ivec3(0,1,0), ivec3(1,1,0),
+    ivec3(0,0,1), ivec3(1,0,1), ivec3(0,1,1), ivec3(1,1,1)
+);
+
+// 采样 block 的 8 个角点 SDF 值到数组
+void sample_block_sdf(ivec3 block_origin, out float sdf[8]) {
+    ivec3 base_offset = block_origin + ivec3(1, 1, 1);
+    vec3 atlas_scale = 1.0 / vec3(u_atlas_size);
+    for (int i = 0; i < 8; i++) {
+        sdf[i] = textureLod(data_atlas, (vec3(base_offset + CORNER_OFFSETS[i]) + 0.5) * atlas_scale, 0.0).r;
+    }
+}
+
 // ==================== 采样函数 ====================
 
 // 从 data_atlas 中采样 voxel 的八个角 SDF 值
@@ -28,41 +60,17 @@ VoxelData sample_voxel_data(ivec3 voxel_coord, vec3 hit_pos, vec3 ray_dir) {
     data.voxel_coord = voxel_coord;
 
     uint block_ptr = texelFetch(page_table, voxel_coord, 0).r;
-    int phys = int(block_ptr) - 1;
-    int blocks_per_axis = int(u_atlas_size) / int(u_block_size);
-    int blocks_per_slice = blocks_per_axis * blocks_per_axis;
-
-    data.block_origin = ivec3(
-        phys % blocks_per_axis,
-        (phys / blocks_per_axis) % blocks_per_axis,
-        phys / blocks_per_slice
-    ) * int(u_block_size);
-
-    // 8个角点偏移
-    const ivec3 corners[8] = ivec3[8](
-        ivec3(0,0,0), ivec3(1,0,0), ivec3(0,1,0), ivec3(1,1,0),
-        ivec3(0,0,1), ivec3(1,0,1), ivec3(0,1,1), ivec3(1,1,1)
-    );
-    
-    ivec3 base_offset = data.block_origin + ivec3(1, 1, 1);
-    vec3 atlas_scale = 1.0 / vec3(u_atlas_size);
-    for (int i = 0; i < 8; i++) {
-        data.sdf[i] = textureLod(data_atlas, (vec3(base_offset + corners[i]) + 0.5) * atlas_scale, 0.0).r;
-    }
+    data.block_origin = block_ptr_to_origin(block_ptr);
+    sample_block_sdf(data.block_origin, data.sdf);
 
     return data;
 }
 
 // 从 atlas 采样并计算 voxel 中心梯度
 vec3 sample_and_compute_gradient(ivec3 atlas_base, vec3 atlas_scale) {
-    const ivec3 corners[8] = ivec3[8](
-        ivec3(0,0,0), ivec3(1,0,0), ivec3(0,1,0), ivec3(1,1,0),
-        ivec3(0,0,1), ivec3(1,0,1), ivec3(0,1,1), ivec3(1,1,1)
-    );
-    
     float s[8];
     for (int i = 0; i < 8; i++) {
-        s[i] = textureLod(data_atlas, (vec3(atlas_base + corners[i]) + 0.5) * atlas_scale, 0.0).r;
+        s[i] = textureLod(data_atlas, (vec3(atlas_base + CORNER_OFFSETS[i]) + 0.5) * atlas_scale, 0.0).r;
     }
     
     // k 系数

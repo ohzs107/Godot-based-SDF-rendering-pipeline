@@ -44,6 +44,12 @@ var world_scl: Vector3 = Vector3.ONE
 ## page_table 尺寸（支持非立方体，各轴独立设置）
 var page_table_size: Vector3i = Vector3i(64, 64, 64)
 
+# ==================== LOD 参数 ====================
+
+## LOD 距离阈值（世界空间距离）
+## x=LOD0, y=LOD1, z=LOD2, w=LOD3
+var lod_distances: Vector4 = Vector4(5.0, 10.0, 20.0, 40.0)
+
 # ==================== 构造函数 ====================
 
 func _init() -> void:
@@ -333,8 +339,8 @@ static func print_transform(transform: Transform3D, name: String = "Transform") 
 
 # ==================== Matrix Buffer 数据构建 ====================
 
-## Matrix Buffer 大小常量（384 bytes）
-const MATRIX_BUFFER_SIZE = 384
+## Matrix Buffer 大小常量（400 bytes）
+const MATRIX_BUFFER_SIZE = 400
 
 ## 构建 Matrix Buffer 数据（供 GPU 使用）
 ## 布局（std430，列主序）：
@@ -345,7 +351,8 @@ const MATRIX_BUFFER_SIZE = 384
 ##   world_rotation:        mat3 as 3x vec4 (48 bytes)
 ##   world_rotation_inv:    mat3 as 3x vec4 (48 bytes)
 ##   perspective_proj:      mat4 as 4x vec4 (64 bytes)
-## 总计: 384 bytes
+##   lod_distances:         vec4 (16 bytes)
+## 总计: 400 bytes
 func build_matrix_buffer() -> PackedByteArray:
 	var buffer = PackedByteArray()
 	
@@ -376,6 +383,9 @@ func build_matrix_buffer() -> PackedByteArray:
 	# 7. perspective_proj (mat4 -> 4x vec4, 64 bytes)
 	var proj = create_perspective_matrix()
 	buffer.append_array(_pack_projection_as_mat4(proj))
+	
+	# 8. lod_distances (vec4, 16 bytes)
+	buffer.append_array(PackedFloat32Array([lod_distances.x, lod_distances.y, lod_distances.z, lod_distances.w]).to_byte_array())
 	
 	return buffer
 
